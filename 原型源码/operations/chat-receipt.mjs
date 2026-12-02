@@ -8,7 +8,7 @@ import {code} from './model.mjs';
 
 export function useChatReceipt({state,boss,busy,connected,recognition,provider,questionPending,post,postSales,message,saleMessage,showSource,openPosted,scroll,t}){
   const phase=ref('idle'),name=ref(''),sheets=ref([]),sheet=ref(0),preview=ref(null),error=ref('');
-  let generation=0,controller,prepared,source,fingerprint,requestedKind,rawOrderRows=null;
+  let generation=0,controller,prepared,source,fingerprint,rawOrderRows=null;
   const ordersMode=ref(false),orders=ref([]),paidOnly=ref(false),costs=ref({}),orderPage=ref(1);
   const pageOrders=computed(()=>orders.value.slice((orderPage.value-1)*10,orderPage.value*10));
   const processing=computed(()=>['reading','recognizing','posting','postingOrders'].includes(phase.value));
@@ -33,6 +33,7 @@ export function useChatReceipt({state,boss,busy,connected,recognition,provider,q
       const next=fresh.get(row.row);
       if(!next)continue;
       row.options=next.options;row.exact=next.exact;row.specific=next.specific;
+      row.reason=next.reason;row.verifyStatus=next.verifyStatus;
     }
   });
   function deferOrder(row,flag){for(const r of orders.value)if(r.order.toLowerCase()===row.order.toLowerCase())r.defer=flag;}
@@ -54,11 +55,10 @@ export function useChatReceipt({state,boss,busy,connected,recognition,provider,q
     return doc.lines.some(row=>row.listed===''||row.listed==null)||doc.lines.reduce((sum,row)=>sum+Number(row.listed),0)!==Number(doc.quantity);
   });
   function reset(){
-    generation++;controller?.abort();controller=null;prepared=null;source=null;fingerprint='';requestedKind=null;rawOrderRows=null;
+    generation++;controller?.abort();controller=null;prepared=null;source=null;fingerprint='';rawOrderRows=null;
     phase.value='idle';name.value='';sheets.value=[];sheet.value=0;preview.value=null;error.value='';
     ordersMode.value=false;orders.value=[];paidOnly.value=false;costs.value={};orderPage.value=1;
   }
-  function clearHint(){requestedKind=null;}
   function cancel(){
     if(phase.value==='idle'||phase.value==='posting'||phase.value==='postingOrders')return;
     const wasOrders=ordersMode.value;
@@ -71,8 +71,7 @@ export function useChatReceipt({state,boss,busy,connected,recognition,provider,q
   }
   async function acceptFile(file){
     if(!file||!canAttach.value)return;
-    const hint=phase.value==='idle'?requestedKind:null;
-    reset();requestedKind=hint;const token=generation;
+    reset();const token=generation;
     phase.value='reading';name.value=file.name;
     message('user',file.name);
     try{
@@ -98,7 +97,6 @@ export function useChatReceipt({state,boss,busy,connected,recognition,provider,q
         if(generation!==token||!boss.value)return;
         documentKind=detected.kind;
       }
-      if(documentKind==='choose'&&!kind&&requestedKind)documentKind=requestedKind;
       if(documentKind==='orders'&&!tab&&detected?.kind!=='orders'){
         detected=await readDocument('orders');
         if(generation!==token||!boss.value)return;
@@ -186,13 +184,12 @@ export function useChatReceipt({state,boss,busy,connected,recognition,provider,q
       if(/^(?:请)?(?:取消(?:这次|本次)?(?:出库|导入|订单)?|放弃(?:出库|导入|订单)|cancel(?:\s+(?:(?:this|the)\s+)?(?:import|sales?|orders?))?)$/i.test(cleaned)){saleMessage('user',text);cancel();return true;}
     }
     if(canAttach.value&&/((?:网店|网购|电商|线上|销售)(?:销售)?(?:订单|清单)|online orders?|shop orders?)/i.test(text)&&/(导入|上传|扣减|调整|出库|import|upload|deduct)/i.test(text)){
-      requestedKind='orders';saleMessage('user',text);saleMessage('assistant',t('请把订单发到对话里，我会匹配待售设备并列出库存变化。','Attach the orders to match ready devices and review the stock change.'));return true;
+      saleMessage('user',text);saleMessage('assistant',t('请把订单发到对话里，我会匹配待售设备并列出库存变化。','Attach the orders to match ready devices and review the stock change.'));return true;
     }
     const intent=intakeIntent(text,phase.value==='preview');
     if(intent.kind==='unknown')return false;
     message('user',text);error.value='';
     if(intent.kind==='start'){
-      if(phase.value==='idle')requestedKind='receipt';
       message('assistant',phase.value==='idle'?t('请点附件按钮发送卖家清单，也可以将文件拖入对话。','Attach the seller manifest or drop it into this chat.'):
         t('请先处理当前清单，或取消后再发送另一份。','Finish or cancel the current manifest before sending another.'));
     }else if(intent.kind==='cancel'){cancel();}
@@ -207,6 +204,6 @@ export function useChatReceipt({state,boss,busy,connected,recognition,provider,q
     return true;
   }
   function openOriginal(){if(phase.value==='preview'&&source&&boss.value)showSource(preview.value,source);}
-  return {phase,name,sheets,sheet,preview,error,issues,quantityMismatch,processing,canRetry,canAttach,choose,acceptFile,drop,paste,recognize,confirm,cancel,reset,clearHint,leave,handleText,openOriginal,openPosted,
+  return {phase,name,sheets,sheet,preview,error,issues,quantityMismatch,processing,canRetry,canAttach,choose,acceptFile,drop,paste,recognize,confirm,cancel,reset,leave,handleText,openOriginal,openPosted,
     ordersMode,orders,paidOnly,costs,stockLabels,optionsFor,deferOrder,plan,orderMessage,pageOrders,orderPage,confirmOrders};
 }

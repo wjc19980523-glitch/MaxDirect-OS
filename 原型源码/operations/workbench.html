@@ -98,6 +98,7 @@
           <q-btn v-if="page==='warehouses'" flat no-caps icon="settings" :label="t('工位用仓与时区','Station warehouses & time zone')" @click="openSettings('settings')"/>
           <q-btn v-if="page==='warehouses'&&boss" flat no-caps color="primary" icon="outbox" data-act="open-ready-sales" :label="t('待售库存与出库','Ready stock & sales')" @click="go('ready')"/>
           <q-space/>
+          <span v-if="(listPage==='work'||page==='ready')&&chosen.length" data-selected-count role="status" class="text-body2 text-weight-medium">{{t('已选','Selected')}} {{chosen.length}} {{t('台','devices')}}</span>
           <q-select v-if="page==='receipts'" v-model="receiptStatus" :options="receiptStatuses" emit-value map-options dense outlined :label="t('单据状态','Receipt status')" style="width:120px"/>
           <q-select v-if="listPage==='work'" v-model="queue" :options="queueOptions" emit-value map-options dense outlined :label="t('领取状态','Claim status')" style="width:130px"/>
           <q-input v-model="query" dense outlined rounded debounce="300" :placeholder="page==='warehouses'?t('编码 / 名称','Code / name'):listPage==='receipts'?t('批次 / 卖家 / 设备号','Batch / seller / asset'):t('设备号 / 批次 / 型号','Asset / batch / model')" style="width:220px"><template #append><q-icon name="search"/></template></q-input>

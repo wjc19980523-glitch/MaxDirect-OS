@@ -12,6 +12,15 @@ const makeState = () => exampleState(at);
 const ready = state => state.units.find(u => u.stage === 'ready');
 const sell = (unit, price, channel='online') => ({...saleEntry(unit), price, channel});
 
+test('sales source ranges include both boundary dates across months, while retaining the channel filter',()=>{
+  const units=['2026-11-27','2026-11-28','2026-11-30','2026-12-04','2026-12-05'].map((day,n)=>({
+    n,sale:{day,at:day,priceCents:50000,costCents:10000,channel:n===2?'offline':'online'}
+  }));
+  const report=revenueReport(units,'','online',{start:'2026-11-28',end:'2026-12-04'});
+  assert.deepEqual(report.rows.map(u=>u.n),[3,1]);assert.equal(report.proceeds,100000);
+  assert.equal(revenueReport(units,'','all',{start:'2026-11-30',end:'2026-11-30'}).rows.length,1);
+});
+
 test('batch quantity and total suffice, allocated costs reconcile to the cent', () => {
   const s=makeState(),draft=receipt(s,at);
   for(const [quantity,total] of [[0,100],[1.5,100],[1,''],[2,-1],[2,'0.111']]){

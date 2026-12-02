@@ -119,4 +119,9 @@ test('submitting a later claim does not shrink an active single-task correction 
   assert.deepEqual(records.map(r=>minutes(r,s,at)),[30,60]);
   const due=overdueTasks(records,s.workCalendar,{enabled:true,minutes:60},ms('2026-11-30T10:35'));
   assert.equal(due.length,1);assert.equal(due[0].n,1);assert.equal(due[0].waitingMs,95*60000);
+  s.units[0].history.push({kind:'complete',by:'zhou',from:'clean',at:iso('2026-11-30T10:40'),result:'cleaned'});
+  s.units[0].owner='';s.units[0].stage='ready';
+  const reloaded=JSON.parse(JSON.stringify(s));
+  assert.deepEqual(taskRecords(reloaded.units).map(r=>minutes(r,reloaded)),[30,60]);
+  assert.equal(total(reloaded),90);
 });

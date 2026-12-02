@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {emptyState,fromLocal} from './model.mjs';
 import {exampleState,upgradeWorkflow,connect} from './data.mjs';
-import {emptyWorkCalendar,calendarDraft,saveWorkCalendar,countedMilliseconds,activeWorkRule} from './work-calendar.mjs';
+import {emptyWorkCalendar,calendarDraft,saveWorkCalendar,countedMilliseconds,activeWorkRule,syncScheduleZone,removeWorkRule} from './work-calendar.mjs';
 import {taskRecords,taskRange,taskDay,taskWorkingMilliseconds,taskMilliseconds} from './task-hours.mjs';
 const zone='Australia/Sydney',at='2026-11-29T00:00:00Z';
 const ms=s=>Date.parse(fromLocal(s,zone)),interval=(a,b)=>[ms(a),ms(b)];
@@ -10,6 +10,36 @@ function configured(overrides={}){
   const state=emptyState();saveWorkCalendar(state,'manager',{revision:0,rule:{...calendarDraft(zone,'2026-11-01'),...overrides},exceptions:[]},at);return state;
 }
 const hours=(s,a,b,who='zhou')=>countedMilliseconds([interval(a,b)],s.workCalendar,who)/3600000;
+
+test('site timezone changes follow current and future site schedules without changing past hours or starting a future rule early',()=>{
+  const s=configured(),perth='Australia/Perth',custom='Australia/Brisbane';
+  for(const [day,z] of [['2026-12-01',zone],['2027-01-01',custom]]){
+    saveWorkCalendar(s,'manager',{revision:s.workCalendar.revision,rule:calendarDraft(z,day),exceptions:[]},at);
+  }
+  syncScheduleZone(s,'manager',zone,perth,at);
+  assert.deepEqual(s.workCalendar.periods.map(r=>[r.effectiveFrom,r.zone]),[['2026-11-01',zone],['2026-11-29',perth],['2026-12-01',perth],['2027-01-01',custom]]);
+  const a=Date.parse(fromLocal('2026-12-01T15:00',perth)),b=Date.parse(fromLocal('2026-12-01T17:00',perth));
+  assert.equal(countedMilliseconds([[a,b]],s.workCalendar,'zhou')/3600000,2);
+  const future=configured({effectiveFrom:'2026-12-15'});
+  syncScheduleZone(future,'manager',zone,perth,at);
+  assert.deepEqual(future.workCalendar.periods.map(r=>[r.effectiveFrom,r.zone]),[['2026-12-15',perth]]);
+});
+
+test('deleting a schedule rule validates owner and revision, retains applicable exceptions and logs removed ones',()=>{
+  const s=configured(),exceptions=['2026-11-15','2026-12-15'].map(date=>({date,working:false}));
+  saveWorkCalendar(s,'manager',{revision:1,rule:calendarDraft(zone,'2026-12-01'),exceptions},at);
+  const original=structuredClone(s.workCalendar);
+  assert.throws(()=>removeWorkRule(s,'zhou','2026-11-01',2,at));
+  assert.throws(()=>removeWorkRule(s,'manager','2026-11-01',1,at));
+  assert.throws(()=>removeWorkRule(s,'manager','2026-11-10',2,at));
+  assert.deepEqual(s.workCalendar,original);
+  removeWorkRule(s,'manager','2026-11-01',2,at);
+  assert.deepEqual(s.workCalendar.exceptions.map(e=>e.date),['2026-12-15']);
+  assert.equal(s.workCalendar.changes.at(-1).removedExceptions[0].date,'2026-11-15');
+  removeWorkRule(s,'manager','2026-12-01',3,at);
+  assert.deepEqual(s.workCalendar.periods,[]);assert.deepEqual(s.workCalendar.exceptions,[]);
+  assert.equal(s.workCalendar.changes.at(-1).rule.effectiveFrom,'2026-12-01');
+});
 
 test('lunch, overnight off-duty time and weekends are excluded, overlapping devices count once',()=>{
   const s=configured();

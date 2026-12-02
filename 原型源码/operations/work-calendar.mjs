@@ -44,6 +44,32 @@ export function saveWorkCalendar(state,actor,form,at){
   state.workCalendar={revision:old.revision+1,periods,exceptions,changes:[...(old.changes||[]),{at,by:actor,rule,exceptions}]};
 }
 
+export function syncScheduleZone(state,actor,oldZone,newZone,at){
+  requireBoss(actor);
+  const old=state.workCalendar;
+  if(oldZone===newZone||!old?.periods.length)return;
+  const day=siteDay(at,newZone),current=old.periods.findLast(r=>r.effectiveFrom<=day);
+  const affected=old.periods.filter(r=>r.zone===oldZone&&(r.effectiveFrom>=day||r===current));
+  if(!affected.length)return;
+  const changed=affected.map(r=>({...r,effectiveFrom:r.effectiveFrom<day?day:r.effectiveFrom,zone:newZone,updatedAt:at,updatedBy:actor}));
+  const dates=new Set(changed.map(r=>r.effectiveFrom));
+  const periods=old.periods.filter(r=>!dates.has(r.effectiveFrom)).concat(changed).sort((a,b)=>a.effectiveFrom.localeCompare(b.effectiveFrom));
+  state.workCalendar={...old,periods,revision:old.revision+1,changes:[...(old.changes||[]),{kind:'siteZone',at,by:actor,oldZone,newZone,rules:changed}]};
+}
+
+export function removeWorkRule(state,actor,effectiveFrom,revision,at){
+  requireBoss(actor);
+  const old=state.workCalendar;
+  check(old?.revision===revision,'工作时间已被修改，请重新打开设置','Work schedule changed. Reopen settings');
+  const rule=old.periods.find(r=>r.effectiveFrom===effectiveFrom);
+  check(rule,'这条工作时间规则已不存在','This schedule rule no longer exists');
+  const periods=old.periods.filter(r=>r!==rule);
+  const first=periods[0]?.effectiveFrom;
+  const exceptions=old.exceptions.filter(e=>first&&e.date>=first);
+  const removedExceptions=old.exceptions.filter(e=>!first||e.date<first);
+  state.workCalendar={revision:revision+1,periods,exceptions,changes:[...(old.changes||[]),{kind:'removeRule',at,by:actor,rule,removedExceptions}]};
+}
+
 // Resolve wall-clock boundaries including repeated/skipped DST times.
 // A skipped boundary moves to the next existing minute; a repeated start/end
 // uses the first/last occurrence, so actual elapsed time is preserved.

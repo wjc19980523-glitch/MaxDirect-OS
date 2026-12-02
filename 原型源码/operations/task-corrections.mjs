@@ -72,7 +72,7 @@ export function previewTaskCorrection(state,form,at){
       check(!cutoff||Date.parse(end)<=Date.parse(cutoff),'联动起点晚于下一台的结束时间，请先核对下一台修正','The new start is after the next task’s end; review its correction first');
     }
   }
-  const proposed={id:'preview',kind:'end',taskId:record.id,mode:form.mode,end,scope,timingSpans:record.timingSpans};
+  const proposed={id:'preview',kind:'end',taskId:record.id,mode:form.mode,end,scope,originalStatus:record.status,timingSpans:record.timingSpans};
   const afterRecords=taskRecords(state.units.map(u=>u.n===unit.n?{...u,timeCorrections:[...(u.timeCorrections||[]),proposed]}:u));
   const afterMap=new Map(afterRecords.map(r=>[r.id,r])),afterRecord=afterMap.get(record.id),allowed=new Set(context.next.map(r=>r.id));
   const linkedChanges=[];

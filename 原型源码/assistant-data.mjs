@@ -72,7 +72,7 @@ export function queryBusiness(s,input,now=Date.now()){
     stage:u.stage,stageLabel:stages[u.stage]?.[0]||u.stage,warehouse:['sold','scrap'].includes(u.stage)?'':warehouse(u.wh),owner:person(u.owner),
     batch:batches.get(u.receipt)?.batch||u.receipt,prep:u.prep,costAUD:cents(u.unitPrice)===null?null:cents(u.unitPrice)/100,costBasis:u.costBasis||'',sale:u.sale||null});
   const page=(rows,render=r=>r)=>({total:rows.length,offset:q.offset,shown:Math.max(0,Math.min(q.limit,rows.length-q.offset)),hasMore:rows.length>q.offset+q.limit,rows:rows.slice(q.offset,q.offset+q.limit).map(render)});
-  const report=name=>ref('page',name,({batches:'批次进度',accounts:'员工工作情况',warehouses:'仓库管理',overview:'工作概览',revenue:'销售营收',receipts:'采购入库'})[name]||name,{range,...(name==='revenue'?{saleChannel:q.saleChannel}:{})});
+  const report=name=>ref('page',name,({batches:'批次进度',accounts:'员工工作情况',warehouses:'仓库管理',overview:'工作概览',revenue:'销售营收',receipts:'采购入库'})[name]||name,{range,...(name==='revenue'?{saleChannel:q.saleChannel,period:q.period}:{})});
   let data;
   if(q.entity==='overview'){
     const stock=s.units.filter(u=>!['sold','scrap'].includes(u.stage));

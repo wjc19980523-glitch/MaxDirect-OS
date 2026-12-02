@@ -40,8 +40,9 @@ export function confirmSale(state, actor, entries, at) {
   }
 }
 
-export function revenueReport(units, month = '', channel = 'all') {
-  const rows = units.filter(u => u.sale && (!month || u.sale.day.slice(0, 7) === month) && (channel==='all'||recordedSaleChannel(u)===channel))
+export function revenueReport(units, month = '', channel = 'all', range = null) {
+  const rows = units.filter(u => u.sale && (!month || u.sale.day.slice(0, 7) === month) &&
+    (!range || (range.start && range.end && u.sale.day>=range.start && u.sale.day<=range.end)) && (channel==='all'||recordedSaleChannel(u)===channel))
     .sort((a, b) => b.sale.at.localeCompare(a.sale.at) || a.n - b.n);
   let proceeds = 0, cost = 0;
   for (const unit of rows) {

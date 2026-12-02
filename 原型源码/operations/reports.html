@@ -59,8 +59,12 @@
 </template>
 <template v-if="page==='revenue'&&boss">
   <div class="row items-center q-gutter-sm q-mb-md">
-    <q-input type="month" dense outlined :disable="allMonths" :model-value="saleMonth||today.slice(0,7)" @update:model-value="v=>saleMonth=v||today.slice(0,7)" :label="t('出库月份','Sale month')"/>
-    <q-checkbox v-model="allMonths" :label="t('全部月份','All months')"/>
+    <q-select dense outlined :model-value="salePeriod" @update:model-value="selectSalePeriod" emit-value map-options :options="options({month:['按月','Month'],range:['日期范围','Date range'],all:['全部月份','All months']})" :label="t('统计期间','Period')"/>
+    <q-input v-if="salePeriod==='month'" type="month" dense outlined :model-value="saleMonth||today.slice(0,7)" @update:model-value="v=>saleMonth=v||today.slice(0,7)" :label="t('出库月份','Sale month')"/>
+    <template v-if="salePeriod==='range'">
+      <q-input v-model="saleRange.start" type="date" dense outlined :max="saleRange.end||undefined" :label="t('开始日期','Start date')"/>
+      <q-input v-model="saleRange.end" type="date" dense outlined :min="saleRange.start||undefined" :label="t('结束日期','End date')" :error="!!saleRange.start&&!!saleRange.end&&saleRange.end<saleRange.start" :error-message="t('结束日期不能早于开始日期','End date must be on or after the start date')" hide-bottom-space/>
+    </template>
     <q-select v-model="saleChannelFilter" data-field="sale-channel-filter" :options="saleChannelFilters" emit-value map-options dense outlined :label="t('出售渠道','Sales channel')" style="min-width:160px"/>
     <q-select v-model="batchFilter" :options="batchOptions" emit-value map-options dense outlined :label="t('采购批次','Purchase batch')" style="min-width:160px"/>
     <q-space/><span v-if="which==='demo'" class="text-caption text-grey-7">{{t('示例数据','Demo data')}}</span>

@@ -118,22 +118,60 @@ export function parseOrders(rows){
 }
 
 function itemKey(row){return norm(row.line||row.asset||row.serial||row.sku||[row.brand,row.model].filter(Boolean).join(' '));}
+function orderLine(row){
+  const product={};
+  for(const field of ['asset','serial','sku','model','brand'])if(text(row[field]))product[field]=norm(row[field]);
+  return {lineId:row.line||'',lineKey:itemKey(row),product};
+}
+// null means the two exports do not provide a comparable identifier.
+function sameLine(a,b){
+  if(a.lineId&&b.lineId)return norm(a.lineId)===norm(b.lineId);
+  if(a.product&&b.product){
+    for(const field of ['asset','serial','sku','model']){
+      if(!a.product[field]||!b.product[field])continue;
+      if(field==='model'){
+        if(a.product.brand&&b.product.brand&&a.product.brand!==b.product.brand)return false;
+        const brand=a.product.brand||b.product.brand||a.stockBrand;
+        const modelName=v=>brand&&v.startsWith(brand+' ')?v.slice(brand.length+1):v;
+        return modelName(a.product.model)===modelName(b.product.model);
+      }
+      return a.product[field]===b.product[field];
+    }
+  }
+  // Older sales stored either the line ID or the product key in one field.
+  const legacy=!a.product?a:!b.product?b:null;
+  const other=legacy===a?b:a;
+  if(legacy&&!legacy.lineId&&legacy.lineKey&&other.product){
+    const p=other.product;
+    if([p.asset,p.serial,p.sku,p.model,[p.brand,p.model].filter(Boolean).join(' ')].includes(legacy.lineKey))return true;
+  }
+  return null;
+}
 function postedOrders(units){
   const orders=new Map();
-  for(const {sale} of units){
+  for(const unit of units){
+    const {sale}=unit;
     const key=norm(sale?.orderRef);
     if(!key)continue;
     if(!orders.has(key))orders.set(key,[]);
-    orders.get(key).push(sale);
+    let product=sale.product;
+    if(!product&&!sale.lineId&&sale.lineKey){
+      // Recover identifiable product keys from exports posted before product fields were stored.
+      const brand=norm(unit.brand),model=norm(unit.model);
+      if(sale.lineKey===norm(code(unit.n)))product={asset:sale.lineKey};
+      else if(sale.lineKey===norm(unit.serial))product={serial:sale.lineKey};
+      else if(sale.lineKey===model||sale.lineKey===[brand,model].filter(Boolean).join(' '))product={brand,model};
+    }
+    orders.get(key).push({...sale,product,stockBrand:norm(unit.brand)});
   }
   return orders;
 }
-function existingLine(previous,lineId,key,qty){
+function existingLine(previous,line,qty){
   if(!previous?.length)return null;
-  const stable=lineId&&previous.every(s=>s.lineId);
-  const same=previous.filter(s=>stable?norm(s.lineId)===norm(lineId):key&&s.lineKey===key);
-  if(!same.length&&(stable||(key&&previous.every(s=>s.lineKey))))return null;
-  return same.length&&same.length===qty?'posted':'changed';
+  const matches=previous.map(s=>sameLine(s,line));
+  if(matches.includes(null))return 'changed';
+  const count=matches.filter(Boolean).length;
+  return count===0?null:count===qty?'posted':'changed';
 }
 function matchingStock(row,stock,knownSerials){
   const sku=norm(row.sku),assetSku=/^au-\d+$/.test(sku),serialSku=knownSerials.has(sku);
@@ -166,7 +204,10 @@ export function prepareOrders(state,rows){
   }
   const prepared=[];
   for(const [order,items] of groups){
-    const known=new Set(),repeated=items.some(r=>{const k=itemKey(r);if(!k)return false;if(known.has(k))return true;known.add(k);return false;});
+    const known=new Set(),lines=items.map(orderLine);
+    const labeled=lines.filter(l=>l.lineId),unlabeled=lines.filter(l=>!l.lineId);
+    const repeated=lines.some(l=>{if(!l.lineKey)return false;const k=JSON.stringify([!!l.lineId,l.lineKey]);if(known.has(k))return true;known.add(k);return false;})||
+      unlabeled.some(l=>labeled.some(other=>sameLine(l,other)!==false));
     const previous=posted.get(order);
     const status=items.some(r=>r.statusType==='excluded')?(previous?'changed':'excluded'):!order?'noOrder':
       repeated?'duplicate':items.some(r=>r.statusType==='review')?'review':null;
@@ -177,7 +218,7 @@ export function prepareOrders(state,rows){
         const match=matchingStock(row,stock,knownSerials);
         optionsByProduct.set(product,{options:match.options===stock?allOptions:match.options.map(u=>u.n),specific:match.specific,exact:match.specific||match.exact});
       }
-      const reason=status||existingLine(previous,row.line,itemKey(row),row.qty);
+      const reason=status||existingLine(previous,orderLine(row),row.qty);
       prepared.push({...row,...optionsByProduct.get(product),reason,verifyStatus:!reason&&!sold,selected:[]});
     }
   }
@@ -206,7 +247,7 @@ export function orderPlan(state,rows,confirmedStatus,costs={}){
       if(!u||!r.options.includes(n)||seen.has(n))why='stock';
       else if(cents(u.unitPrice)===null&&cents(costs[n])===null)why='cost';
       seen.add(n);
-      if(u)entries.push({n,revision:u.revision,channel:'online',price:r.price,purchase:costs[n],orderRef:r.order,lineId:r.line||'',lineKey:itemKey(r)});
+      if(u)entries.push({n,revision:u.revision,channel:'online',price:r.price,purchase:costs[n],orderRef:r.order,...orderLine(r)});
     }
     if(why)errors.set(r.row,why);
   }
@@ -216,12 +257,12 @@ export function orderPlan(state,rows,confirmedStatus,costs={}){
 export function postOrders(state,actor,entries,fileName,at){
   requireBoss(actor);
   const posted=postedOrders(state.units);
-  if(!entries.length||entries.some(e=>!text(e.orderRef)||existingLine(posted.get(norm(e.orderRef)),e.lineId,e.lineKey,1)))throw Error('订单已登记或预览已失效，请重新导入核对|Order already posted or preview expired. Re-import to review.');
+  if(!entries.length||entries.some(e=>!text(e.orderRef)||existingLine(posted.get(norm(e.orderRef)),e,1)))throw Error('订单已登记或预览已失效，请重新导入核对|Order already posted or preview expired. Re-import to review.');
   confirmSale(state,actor,entries.map(e=>({...e,channel:'online'})),at);
   const byId=new Map(state.units.map(u=>[u.n,u]));
   for(const e of entries){
     const unit=byId.get(e.n);
-    Object.assign(unit.sale,{orderRef:e.orderRef,lineKey:e.lineKey,lineId:e.lineId||'',sourceFile:fileName});
+    Object.assign(unit.sale,{orderRef:e.orderRef,lineKey:e.lineKey,lineId:e.lineId||'',product:e.product,sourceFile:fileName});
     unit.history.at(-1).orderRef=e.orderRef;
   }
 }

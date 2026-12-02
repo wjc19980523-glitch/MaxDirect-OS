@@ -113,9 +113,8 @@ test('order chat commands handle punctuation, stale hints clear cleanly, and rea
   assert.equal(chat.phase.value,'orders');
   assert.equal(chat.handleText('取消。'),true);
   assert.equal(chat.phase.value,'idle');
-  // Clearing stale requestedKind prevents forcing an ambiguous table into orders mode.
+  // A request made before attaching a file cannot classify an ambiguous document.
   assert.equal(chat.handleText('导入网店订单'),true);
-  chat.clearHint();
   const ambiguous=new File(['型号,数量,单价\nT14,2,200'],'ambiguous.csv');
   await chat.acceptFile(ambiguous);
   assert.equal(chat.phase.value,'kind');

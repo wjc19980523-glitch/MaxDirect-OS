@@ -17,7 +17,16 @@
   </div>
   <div class="text-caption text-grey-7">{{t('下班早于上班时按次日下班计算。规则按班次开始日期生效，已经开始的跨夜班次沿用原规则至下班。同一生效日期会替换该条规则，首次生效前的记录保持原计时。','An earlier end time means next-day finish. Effective rules follow the shift-start date; an overnight shift keeps its original schedule until it ends. Saving the same date replaces that rule; time before the first rule retains elapsed timing.')}}</div>
   <details v-if="s.workCalendar.periods.length" class="calendar-history"><summary>{{t('查看已保存的工作时间规则','Saved schedule rules')}} · {{s.workCalendar.periods.length}}</summary>
-    <q-list separator><q-item v-for="r in s.workCalendar.periods" :key="r.effectiveFrom"><q-item-section><q-item-label>{{r.effectiveFrom}} {{t('起生效','onwards')}}</q-item-label><q-item-label caption>{{workRuleSummary(r)}}</q-item-label></q-item-section><q-item-section side><q-btn flat dense color="primary" :label="t('载入编辑','Load to edit')" @click="form.rule={...r,weekdays:[...r.weekdays]}"/></q-item-section></q-item></q-list>
+    <q-list separator><q-item v-for="r in s.workCalendar.periods" :key="r.effectiveFrom"><q-item-section><q-item-label>{{r.effectiveFrom}} {{t('起生效','onwards')}}</q-item-label><q-item-label caption>{{workRuleSummary(r)}}</q-item-label></q-item-section>
+      <q-item-section side><q-btn flat dense color="primary" :label="t('载入编辑','Load to edit')" @click="form.rule={...r,weekdays:[...r.weekdays]};form.removeDate=''"/></q-item-section>
+      <q-item-section side><q-btn flat dense color="negative" :disable="busy" :aria-label="t('删除作息规则','Delete schedule rule')+' '+r.effectiveFrom" :label="t('删除','Delete')" @click="form.removeDate=r.effectiveFrom"/></q-item-section>
+    </q-item></q-list>
+    <q-banner v-if="form.removeDate" class="bg-orange-1 q-mt-sm" role="alert">
+      {{t('删除生效日期为 ','Delete the rule effective ')+form.removeDate+t(' 的规则？','?')}}
+      {{t('相关工时会重新计算。同时移除的日期例外数为 ','Working time will be recalculated. Date exceptions removed: ')+removedExceptionCount}}
+      <div>{{t('确认删除后会关闭窗口，其他未保存的编辑将被舍弃。','Confirming closes this window and discards other unsaved edits.')}}</div>
+      <div class="row justify-end q-gutter-sm"><q-btn flat :disable="busy" :label="t('取消删除','Cancel deletion')" @click="form.removeDate=''"/><q-btn unelevated color="negative" :loading="busy" :label="t('确认删除规则','Delete rule')" @click="deleteCalendarRule"/></div>
+    </q-banner>
   </details>
   <q-separator/>
   <div class="row items-center"><div class="text-subtitle1">{{t('指定日期例外','Date exceptions')}}</div><q-space/><q-btn flat dense no-caps color="primary" icon="add" data-act="schedule-exception" :label="t('添加例外','Add exception')" @click="addWorkException"/></div>

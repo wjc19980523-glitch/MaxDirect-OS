@@ -2,7 +2,7 @@ import {ref,computed,nextTick} from 'vue';
 import {assistantSnapshot} from './assistant-snapshot.mjs';
 import {id} from './model.mjs';
 
-export function useAssistant({state,boss,busy,connected,recognition,provider,refresh,t,handleIntake,resetIntake,clearIntakeHint,intakeBusy}){
+export function useAssistant({state,boss,busy,connected,recognition,provider,refresh,t,handleIntake,resetIntake,intakeBusy}){
   const draft=ref(''),messages=ref([]),pending=ref(false),error=ref('');
   let controller,sequence=0,current=null;
   const canCompose=computed(()=>boss.value&&connected.value&&!busy.value&&!pending.value&&!intakeBusy?.());
@@ -19,7 +19,6 @@ export function useAssistant({state,boss,busy,connected,recognition,provider,ref
     if(question.length>4000){error.value=t('问题请控制在 4000 字以内。','Keep the question within 4000 characters.');return;}
     error.value='';
     if(handleIntake?.(question)){draft.value='';return;}
-    clearIntakeHint?.();
     if(!available.value){error.value=t('业务问答需要先设置 API Key。网店订单可以直接导入。','Configure an API key for business questions. Online orders can be imported directly.');return;}
     pending.value=true;const token=++sequence;controller=new AbortController();
     const history=messages.value.filter(m=>!m.kind).slice(-10).map(m=>({role:m.role,text:m.text}));

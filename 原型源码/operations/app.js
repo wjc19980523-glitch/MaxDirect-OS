@@ -8,7 +8,7 @@ import {render} from './render.js';
 import * as M from './model.mjs';
 import {connect,cleanState} from './data.mjs';
 import {taskRecords,taskRange,taskMilliseconds,taskWorkingMilliseconds,periodRange} from './task-hours.mjs';
-import {emptyWorkCalendar,calendarDraft,saveWorkCalendar,activeWorkRule} from './work-calendar.mjs';
+import {emptyWorkCalendar,calendarDraft,saveWorkCalendar,activeWorkRule,syncScheduleZone,removeWorkRule} from './work-calendar.mjs';
 import {correctionLocalTime,previewTaskCorrection,saveTaskCorrection,taskLinkContext,correctionTimeChoices,correctionOccurrence} from './task-corrections.mjs';
 import {reminderSettings,saveReminderSettings,overdueTasks} from './task-reminders.mjs';
 import {queueReport,routeReport,faultReport,warehouseReport,batchReport,batchGroupColors} from './report-data.mjs';
@@ -112,11 +112,15 @@ const app=createApp({render,setup(){
   const actionable=computed(()=>chosen.value.length&&chosen.value.every(u=>own(u,station.value)===actor.value||(ownerDecision.value&&!u.owner)));
   const draftCount=computed(()=>s.value.receipts.filter(r=>!r.posted).length);
   const scope=computed(()=>s.value.units.filter(u=>!batchFilter.value||u.receipt===batchFilter.value));
-  const saleMonth=ref(''),allMonths=ref(false),saleChannelFilter=ref('all');
+  const saleMonth=ref(''),salePeriod=ref('month'),saleRange=ref({start:'',end:''}),saleChannelFilter=ref('all');
   const saleChannelName=key=>Object.hasOwn(saleChannels,key)?label(saleChannels[key]):t('未记录','Not recorded');
   const saleChannelOptions=computed(()=>options(saleChannels));
   const saleChannelFilters=computed(()=>options({all:['全部渠道','All channels'],...saleChannels,unknown:['历史未记录','Not recorded (legacy)']}));
-  const revenue=computed(()=>revenueReport(scope.value,allMonths.value?'':(saleMonth.value||today.value.slice(0,7)),saleChannelFilter.value));
+  const revenue=computed(()=>revenueReport(scope.value,salePeriod.value==='month'?(saleMonth.value||today.value.slice(0,7)):'',saleChannelFilter.value,salePeriod.value==='range'?saleRange.value:null));
+  function selectSalePeriod(period){
+    if(period==='range'&&!saleRange.value.start)saleRange.value={start:today.value,end:today.value};
+    salePeriod.value=period;
+  }
   const revenueMetrics=computed(()=>[
     [t('销售收入（AUD）','Sales revenue (AUD)'),cash(revenue.value.proceeds)],
     [t('已售设备收购成本（AUD）','Cost of devices sold (AUD)'),cash(revenue.value.cost)],
@@ -137,7 +141,7 @@ const app=createApp({render,setup(){
   function saveSale(){
     const channel=form.value.channel,entries=copy(form.value.entries).map(entry=>({...entry,channel}));
     return change(state=>confirmSale(state,actor.value,entries,iso()),()=>{
-      saleMonth.value=today.value.slice(0,7);allMonths.value=false;batchFilter.value='';saleChannelFilter.value=channel;
+      saleMonth.value=today.value.slice(0,7);salePeriod.value='month';batchFilter.value='';saleChannelFilter.value=channel;
       go('revenue');notify('销售已出库，库存已扣减，营收已更新','Sale recorded; inventory deducted and revenue updated');
     });
   }
@@ -205,7 +209,7 @@ const app=createApp({render,setup(){
   const recognition=ref(root.dataset.recognition||'offline');
   const aiProvider=ref(root.dataset.aiProvider||'gemini'),aiProviderName=computed(()=>aiProvider.value==='openai'?'OpenAI GPT':'Google Gemini');
   const assistant=reactive(useAssistant({state:s,boss,busy,connected,recognition,provider:aiProvider,refresh:refreshAssistantData,t,
-    handleIntake:text=>chatReceipt.handleText(text),resetIntake:()=>chatReceipt.reset(),clearIntakeHint:()=>chatReceipt.clearHint(),intakeBusy:()=>chatReceipt.processing}));
+    handleIntake:text=>chatReceipt.handleText(text),resetIntake:()=>chatReceipt.reset(),intakeBusy:()=>chatReceipt.processing}));
   const chatReceipt=reactive(useChatReceipt({state:s,boss,busy,connected,recognition,provider:aiProvider,t,
     questionPending:()=>assistant.pending,message:assistant.addIntakeMessage,saleMessage:assistant.addSaleMessage,scroll:assistant.scroll,post:postChatReceipt,postSales:postChatOrders,
     showSource:(doc,source)=>{manifest.display(source);show('assistantSource',{manifest:doc.manifest});},
@@ -353,14 +357,8 @@ const app=createApp({render,setup(){
       M.requireBoss(actor.value);
       M.check(f.original===JSON.stringify([state.routes,state.zone]),'设置已更新，请重开','Settings changed. Reopen');
       M.check(M.zones.includes(f.zone)&&Object.values(f.routes).every(v=>!v||state.warehouses.some(w=>w.id===v)),'请选择有效的仓库和时区','Select a valid warehouse and time zone');
-      const oldZone=state.zone;
+      syncScheduleZone(state,actor.value,state.zone,f.zone,iso());
       state.routes=f.routes;state.zone=f.zone;
-      if(oldZone!==f.zone&&state.workCalendar?.periods?.length){
-        const at=iso(),current=activeWorkRule(state.workCalendar,Date.parse(at))||state.workCalendar.periods.at(-1);
-        if(current&&current.zone===oldZone){
-          saveWorkCalendar(state,actor.value,{revision:state.workCalendar.revision,rule:{...copy(current),effectiveFrom:M.siteDay(at,f.zone),zone:f.zone},exceptions:copy(state.workCalendar.exceptions||[])},at);
-        }
-      }
     },()=>{close();notify('设置已保存','Settings saved');});
   }
   const weekdays=computed(()=>[1,2,3,4,5,6,0].map(value=>({value,label:label({1:['周一','Mon'],2:['周二','Tue'],3:['周三','Wed'],4:['周四','Thu'],5:['周五','Fri'],6:['周六','Sat'],0:['周日','Sun']}[value])})));
@@ -399,9 +397,22 @@ const app=createApp({render,setup(){
     form.value.exceptions.push({date:form.value.rule.effectiveFrom,employeeId:'',working:false,start,end,lunchEnabled:lunchEnabled===true,lunchStart:lunchStart||'',lunchEnd:lunchEnd||'',note:''});
   }
   function saveCalendar(){
+    if(form.value.removeDate)return;
     const f=copy(form.value);
     return change(state=>saveWorkCalendar(state,actor.value,f,iso()),()=>{close();notify('工作时间已保存，工时已按规则更新','Work schedule saved and task hours updated');});
   }
+  function deleteCalendarRule(){
+    const {removeDate,revision}=form.value;
+    if(modal.value!=='workCalendar'||!removeDate)return;
+    return change(state=>removeWorkRule(state,actor.value,removeDate,revision,iso()),()=>{
+      close();notify('作息规则已删除，工时已重新计算','Schedule rule removed and working time recalculated');
+    });
+  }
+  const removedExceptionCount=computed(()=>{
+    const calendar=s.value.workCalendar;
+    const first=calendar.periods.find(r=>r.effectiveFrom!==form.value.removeDate);
+    return calendar.exceptions.filter(e=>!first||e.date<first.effectiveFrom).length;
+  });
   function openWarehouse(w){show('warehouse',w?{...s.value.warehouses.find(x=>x.id===w.id),original:JSON.stringify(s.value.warehouses.find(x=>x.id===w.id))}:{name:'',location:'',purpose:''});}
   function saveWarehouse(){
     const f=copy(form.value);
@@ -499,9 +510,10 @@ const app=createApp({render,setup(){
       if(source.id==='accounts'&&source.range){periodMode.value='custom';periodStart.value=source.range.start;periodEnd.value=source.range.end;}
       if(source.id==='revenue'){
         saleChannelFilter.value=source.saleChannel||'all';batchFilter.value='';
-        if(source.range?.start&&source.range?.end&&source.range.start.slice(0,7)===source.range.end.slice(0,7)){
-          allMonths.value=false;saleMonth.value=source.range.start.slice(0,7);
-        }else if(source.range){allMonths.value=true;}
+        if(source.period==='all'||!source.range){salePeriod.value='all';}
+        else if(['month','lastMonth'].includes(source.period)){
+          salePeriod.value='month';saleMonth.value=source.range.start.slice(0,7);
+        }else{salePeriod.value='range';saleRange.value={...source.range};}
       }
       go(source.id);
     }
@@ -697,7 +709,7 @@ const app=createApp({render,setup(){
   }catch(e){fail(e);}finally{busy.value=false;}});
   watch(query,()=>selection.value=[]);watch(queue,()=>selection.value=[]);
   onBeforeUnmount(()=>{assistant.clear();api.leave();labelPrintFrame?.remove();manifest.reset();channel?.close();clearInterval(timer);window.removeEventListener('focus',refresh);});
-  return {pageAllSelected,onDialogEnter,cleanupMode,cleanupIds,cleanupRows,allCleanupSelected,reviewCleanup,confirmCleanup,flow,deviceTimes,chatReceipt,saleChannelName,saleChannelOptions,saleChannelFilter,saleChannelFilters,warehouseStock,aiProvider,aiProviderName,assistant,openAssistantSource,recognition,api,clean,correctionOccurrences,correctionEndChanged,correctionStamp,correctionLink,correctionScopes,openLinkedCorrection,reminderConfig,overdueRows,reminderSummary,reminderColumns,openReminders,openReminderSettings,durationText,correctionRecord,correctionPreview,correctionModes,openTimeCorrection,dismissDialog,weekdays,currentWorkRule,calendarPeople,workRuleSummary,openWorkCalendar,addWorkException,batchRows,batchColumns,batchTotals,batchStatus,batchStatusOptions,batchGroupColors,batchGroupNames,batchProgress,openBatchProgress,openBatchTimes,batchDeviceRows,batchDeviceColumns,batchStageRows,batchStatusLabel,batchPercent,deviceProgressLabel,deviceWarehouse,deviceWarehouseNote,periodMode,periodOptions,periodStart,periodEnd,periodMonth,staffRange,periodError,periodCurrentLabel,setPeriodMode,employeeById,activeStaff,identities,accountStatus,accountOptions,accountRows,accountColumns,accountMetrics,accountTotals,detailStats,detailFilters,detailRows,openEmployee,saveEmployee,askDeleteEmployee,deleteEmployee,manifest,costLabel,revenueMetrics,salesColumns,cash,cents,receivedCost,openSale,revenue,saleMonth,allMonths,warehouseKind,warehouseKinds,receiptStatus,receiptStatuses,drawer,navClick,navigation,moduleItems,translate,tabs,workStyleTabs,listPage,isForm,submitDialog,refreshing,refresh,options,warehouseOptions,batchOptions,roleOptions,queueOptions,resultOptions,pageSize,pageNumber,maxPage,allRows,tableRows,tableColumns,openTableRow,warehouseFields,deviceFields,metrics,queues,routesReport,faultRows,binReport,binName,routeName,durationSince,M,standalone,modalTitle,pageNames,s,actor,lang,page,station,which,busy,connected,persistent,form,modal,error,selection,query,queue,day,today,batchFilter,drill,activeDevice,boss,t,label,person,whName,stage,level,time,price,batch,count,unitsFor,staffIds,allowed,main,own,visible,receipts,chosen,claimable,ownerDecision,actionable,draftCount,scope,workStats,currentReceipt,receiptUnits,labelUnits,printing,printLabels,openBatchLabels,item,unit,recent,close,show,go,changeActor,switchSpace,openReceipt,saveReceipt,openSettings,saveSettings,openWarehouse,saveWarehouse,claimSelected,openWork,finishWork,trace,openLabel,barcode,toggleAll,list,staffDetail,taskStatus,taskTime,desc,editSpecKeys,faultLine,oldFault,summary,effortDuration};
+  return {pageAllSelected,onDialogEnter,cleanupMode,cleanupIds,cleanupRows,allCleanupSelected,reviewCleanup,confirmCleanup,flow,deviceTimes,chatReceipt,saleChannelName,saleChannelOptions,saleChannelFilter,saleChannelFilters,warehouseStock,aiProvider,aiProviderName,assistant,openAssistantSource,recognition,api,clean,correctionOccurrences,correctionEndChanged,correctionStamp,correctionLink,correctionScopes,openLinkedCorrection,reminderConfig,overdueRows,reminderSummary,reminderColumns,openReminders,openReminderSettings,durationText,correctionRecord,correctionPreview,correctionModes,openTimeCorrection,dismissDialog,weekdays,currentWorkRule,calendarPeople,workRuleSummary,openWorkCalendar,addWorkException,batchRows,batchColumns,batchTotals,batchStatus,batchStatusOptions,batchGroupColors,batchGroupNames,batchProgress,openBatchProgress,openBatchTimes,batchDeviceRows,batchDeviceColumns,batchStageRows,batchStatusLabel,batchPercent,deviceProgressLabel,deviceWarehouse,deviceWarehouseNote,periodMode,periodOptions,periodStart,periodEnd,periodMonth,staffRange,periodError,periodCurrentLabel,setPeriodMode,employeeById,activeStaff,identities,accountStatus,accountOptions,accountRows,accountColumns,accountMetrics,accountTotals,detailStats,detailFilters,detailRows,openEmployee,saveEmployee,askDeleteEmployee,deleteEmployee,manifest,costLabel,revenueMetrics,salesColumns,cash,cents,receivedCost,openSale,revenue,saleMonth,salePeriod,saleRange,selectSalePeriod,deleteCalendarRule,removedExceptionCount,warehouseKind,warehouseKinds,receiptStatus,receiptStatuses,drawer,navClick,navigation,moduleItems,translate,tabs,workStyleTabs,listPage,isForm,submitDialog,refreshing,refresh,options,warehouseOptions,batchOptions,roleOptions,queueOptions,resultOptions,pageSize,pageNumber,maxPage,allRows,tableRows,tableColumns,openTableRow,warehouseFields,deviceFields,metrics,queues,routesReport,faultRows,binReport,binName,routeName,durationSince,M,standalone,modalTitle,pageNames,s,actor,lang,page,station,which,busy,connected,persistent,form,modal,error,selection,query,queue,day,today,batchFilter,drill,activeDevice,boss,t,label,person,whName,stage,level,time,price,batch,count,unitsFor,staffIds,allowed,main,own,visible,receipts,chosen,claimable,ownerDecision,actionable,draftCount,scope,workStats,currentReceipt,receiptUnits,labelUnits,printing,printLabels,openBatchLabels,item,unit,recent,close,show,go,changeActor,switchSpace,openReceipt,saveReceipt,openSettings,saveSettings,openWarehouse,saveWarehouse,claimSelected,openWork,finishWork,trace,openLabel,barcode,toggleAll,list,staffDetail,taskStatus,taskTime,desc,editSpecKeys,faultLine,oldFault,summary,effortDuration};
 }});
 app.use(Quasar,{lang:zhLocale,plugins:{Notify},config:{notify:{position:'right',timeout:2500,textColor:'white'}},
   directives:{Ripple,ClosePopup},components:{QLayout,QHeader,QToolbar,QToolbarTitle,QBtn,QTooltip,QSpace,QBtnDropdown,QList,QItem,QItemLabel,QItemSection,QIcon,QDrawer,QScrollArea,QPageContainer,QPage,QBanner,QCard,QCardSection,QCardActions,QTabs,QTab,QRouteTab,QBtnToggle,QBtnGroup,QCheckbox,QSelect,QInput,QTable,QTd,QTh,QBadge,QPagination,QDialog,QMarkupTable,QForm,QSeparator,QLinearProgress}});

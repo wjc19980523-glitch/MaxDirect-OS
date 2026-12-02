@@ -70,6 +70,24 @@ test('purchase and ambiguous exports stay separate from positively identified on
   assert.equal(orderFileKind([['销售订单'],['订单号','型号','数量']]),'orders');
 });
 
+test('re-exporting with or without a line ID cannot sell another asset, including from a stale preview',()=>{
+  for(const firstHasLine of [true,false]){
+    const s=state(),head=['Order ID','Line item ID','SKU','Quantity','Unit price','Status'];
+    const prepare=hasLine=>prepareOrders(s,parseOrders([head,['A-01',hasLine?'L-1':'','5420','1','500','paid']]));
+    const first=orderPlan(s,prepare(firstHasLine),false);
+    const stale=orderPlan(s,prepare(!firstHasLine),false);
+    postOrders(s,'manager',first.entries,'first.csv',at);
+    const repeat=prepare(!firstHasLine);
+    assert.equal(repeat[0].reason,'posted');assert.equal(orderPlan(s,repeat,false).units,0);
+    // Simulate another tab picking a different ready unit before the first tab committed.
+    assert.throws(()=>postOrders(s,'manager',[{...stale.entries[0],n:2}],'repeat.csv',at),/已登记/);
+    assert.equal(revenueReport(s.units).proceeds,50000);
+    assert.equal(s.units.filter(u=>u.stage==='ready').length,3);
+    delete s.units[0].sale.product;
+    assert.ok(['changed','posted'].includes(prepare(!firstHasLine)[0].reason));
+  }
+});
+
 test('a workbook with one relevant sheet skips the cover; multiple plausible sheets require a choice',()=>{
   const cover={data:[['How to use the file'],['Contact the supplier if you have questions.']]};
   const sales={data:[['Order Number','SKU','Quantity','Financial Status'],['002','AU-1001',1,'paid']]};

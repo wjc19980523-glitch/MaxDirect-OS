@@ -12,20 +12,30 @@ export function assignSerialTiming(records){
   const order=(a,b)=>Date.parse(a.start)-Date.parse(b.start)||a.n-b.n||a.id.localeCompare(b.id);
   for(const tasks of employees.values()){
     const events=new Map(),pending=new Set();let cursor=null,cursorSource=null;
+    const reservations=new Map();
+    for(const r of tasks){
+      if(!r.adjustedEnd||r.linkNext)continue;
+      const edit=r.corrections?.findLast(c=>c.kind!=='linkedStart');
+      if(r.status!=='active'&&edit?.originalStatus!=='active')continue;
+      const cap=Date.parse(r.adjustedEnd);
+      const spans=edit?.timingSpans||[{start:r.adjustedStart||r.start}];
+      reservations.set(r,spans.map(p=>[Date.parse(p.start),p.end?Math.min(cap,Date.parse(p.end)):cap]).filter(([a,b])=>b>a));
+    }
     function event(at,key,r){if(!events.has(at))events.set(at,{claims:[],ends:[]});events.get(at)[key].push(r);}
     for(const r of tasks){event(Date.parse(r.start),'claims',r);const handoff=r.linkNext?r.adjustedEnd:r.end;if(handoff)event(Date.parse(handoff),'ends',r);}
     function allocate(end,targets){
       if(cursor===null)return;
       // A newly claimed device may be submitted ahead of an older claim. Keep
       // the earlier segment on the older task, never before the new claim, and
-      // preserve manually capped time on older unsubmitted tasks.
-      const capped=[...pending].filter(r=>r.status==='active'&&!r.linkNext&&r.adjustedEnd&&!targets.includes(r));
+      // Keep time approved while a task was open, even after its eventual submission.
+      const lockedSpans=[...pending].filter(r=>reservations.has(r)&&!(targets.length===1&&targets[0]===r))
+        .flatMap(r=>reservations.get(r).map(([a,b])=>({r,a,b})));
       const cuts=[...new Set([cursor,end,...targets.map(r=>Date.parse(r.start)).filter(t=>t>cursor&&t<end),
-        ...capped.flatMap(r=>[Date.parse(r.adjustedStart||r.start),Date.parse(r.adjustedEnd)]).filter(t=>Number.isFinite(t)&&t>cursor&&t<end)])].sort((a,b)=>a-b);
+        ...lockedSpans.flatMap(p=>[p.a,p.b]).filter(t=>t>cursor&&t<end)])].sort((a,b)=>a-b);
       for(let i=0;i<cuts.length-1;i++){
         const start=cuts[i],finish=cuts[i+1];if(finish<=start)continue;
-        const locked=capped.filter(r=>Date.parse(r.adjustedStart||r.start)<=start&&Date.parse(r.adjustedEnd)>=finish).sort(order);
-        let eligible=locked.length?locked.slice(0,1):targets.filter(r=>Date.parse(r.start)<=start);
+        const lock=lockedSpans.find(p=>p.a<=start&&p.b>=finish);
+        let eligible=lock?[lock.r]:targets.filter(r=>Date.parse(r.start)<=start);
         if(!eligible.length)eligible=[...pending].filter(r=>Date.parse(r.start)<=start).sort(order).slice(0,1);
         for(const r of eligible)r.timingSpans.push({start:new Date(start).toISOString(),end:new Date(finish).toISOString(),share:1/eligible.length,afterTaskId:cursorSource});
       }
