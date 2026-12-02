@@ -65,7 +65,7 @@ test('connection tests do not save and saved settings immediately control recogn
   const draft={revision:0,apiKey:key,model:defaultModel};
   assert.equal((await request(url,draft,'/test')).status,200);assert.equal((await(await request(url)).json()).configured,false);
   assert.equal((await request(url,draft)).status,200);assert.equal((await(await request(url)).json()).keyHint,'••••••••1234');
-  const post=()=>fetch(url+'/api/manifest/recognize',{method:'POST',headers:{Origin:url,'X-Manifest-Import':'1','Content-Type':'text/plain'},body:'Total computers: 1; AUD 0'});
+  const post=()=>fetch(url+'/api/manifest/recognize',{method:'POST',headers:{Origin:url,'X-Manifest-Import':'1','X-Actor':'manager','Content-Type':'text/plain'},body:'Total computers: 1; AUD 0'});
   assert.equal((await post()).status,200);assert.equal(calls.at(-1).key,key);
   assert.match(await(await fetch(url)).text(),/data-recognition="ready"/);
   assert.equal((await request(url,{revision:1,apiKey:'',model:defaultModel,clear:true})).status,200);

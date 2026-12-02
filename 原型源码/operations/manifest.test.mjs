@@ -55,7 +55,7 @@ test('recognition relay accepts selected source, validates response, and reports
     return 'http://127.0.0.1:'+server.address().port;
   }
   const url=await start({apiKey:'test-only',send:async (u,opts)=>{sent=JSON.parse(opts.body);return Response.json({status:'completed',steps:[{type:'model_output',content:[{type:'text',text:JSON.stringify(modelData)}]}]});}});
-  const post=async url=>fetch(url+'/api/manifest/recognize',{method:'POST',headers:{Origin:url,'Content-Type':'application/pdf','X-Manifest-Import':'1'},body:pdf});
+  const post=async url=>fetch(url+'/api/manifest/recognize',{method:'POST',headers:{Origin:url,'Content-Type':'application/pdf','X-Manifest-Import':'1','X-Actor':'manager'},body:pdf});
   assert.deepEqual(await (await post(url)).json(),{...modelData,provider:'gemini',model:'gemini-3.8-flash'});
   Object.assign(modelData,{quantity:'3',total:'1000.00',currency:'AUD',lines:[]});
   assert.deepEqual(await (await post(url)).json(),{...modelData,provider:'gemini',model:'gemini-3.8-flash'});
@@ -75,4 +75,9 @@ test('AI batch totals and document-level currency carry through without currency
   parsed=recognizedBatch({quantity:'10',total:'3000',currency:'AUD',lines:[row]});
   assert.equal(parsed.quantity,10);assert.equal(parsed.total,'3000');
   assert.deepEqual(recognizedBatch({quantity:'10',total:'3000',currency:'AUD',lines:[]}),{quantity:10,total:'3000',lines:[]});
+  // Suffix AUD currency, zero header quantity and blank header total preserve line totals.
+  parsed=recognizedBatch({quantity:'0',total:'   ',currency:'AUD',lines:[row]});
+  assert.equal(parsed.quantity,2);assert.equal(parsed.total,'200.00');
+  parsed=recognizedBatch({quantity:'2',total:'1,000.00 AUD',currency:'AUD',lines:[row]});
+  assert.equal(parsed.quantity,2);assert.equal(parsed.total,'1000.00');
 });

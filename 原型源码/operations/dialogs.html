@@ -2,7 +2,7 @@
   <q-card v-if="modal" class="refurb-dialog" :style="{width:['batchProgress','taskReminders','assistantSource'].includes(modal)?'1120px':modal==='receipt'&&form.manifest?'1180px':['receipt','posted','workForm','sale','batchLabels','staffDetail','workCalendar','timeCorrection'].includes(modal)?'880px':'640px',maxWidth:'94vw'}" :aria-label="modalTitle">
     <q-card-section class="row no-wrap items-center q-pb-sm"><div class="text-h6 col">{{modalTitle}}</div><q-btn icon="close" flat round dense :disable="busy" :aria-label="t('关闭','Close')" @click="dismissDialog"/></q-card-section>
     <q-separator v-if="!isForm" class="q-mt-sm"/>
-    <q-form :key="modal" class="refurb-dialog-form" @submit.prevent="submitDialog">
+    <q-form :key="modal" novalidate class="refurb-dialog-form" @keydown.enter="onDialogEnter" @submit.prevent="submitDialog">
     <q-card-section class="refurb-dialog-body">
       <div class="q-gutter-y-md">
       <q-banner v-if="error" role="alert" class="bg-red-1 text-negative rounded-borders">{{error}}</q-banner>

@@ -67,7 +67,7 @@ export function createManifestServer({apiKey=process.env.GEMINI_API_KEY,model=pr
     }
   };
   return http.createServer(async(req,res)=>{
-    const json=(status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(data));};
+    const json=(status,data,extra={})=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...extra});res.end(JSON.stringify(data));};
     const host=req.headers.host;
     if(!['127.0.0.1:'+req.socket.localPort,'localhost:'+req.socket.localPort].includes(host))return json(403,{error:'Invalid host'});
     if(req.method==='GET'&&req.url==='/'){
@@ -90,7 +90,7 @@ export function createManifestServer({apiKey=process.env.GEMINI_API_KEY,model=pr
         if(settingsRoute&&!settingsRoute[2]&&req.method==='GET')return json(200,publicSettings(await settings.read()));
         if(req.method!=='POST')return json(405,{error:'Method not allowed'});
         if(req.headers['content-type']?.split(';')[0]!=='application/json')return json(415,{error:'请发送 JSON 设置|Send JSON settings'});
-        const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>4096)return json(413,{error:'设置内容过大|Settings payload too large'});chunks.push(chunk);}
+        const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>4096)return json(413,{error:'设置内容过大|Settings payload too large'},{Connection:'close'});chunks.push(chunk);}
         let form;try{form=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{return json(400,{error:'设置格式无效|Invalid settings format'});}
         if(req.url==='/api/settings/ai/provider')return json(200,await registry.activate(form));
         if(!settingsRoute)return json(405,{error:'Method not allowed'});
@@ -113,7 +113,7 @@ export function createManifestServer({apiKey=process.env.GEMINI_API_KEY,model=pr
       const cancel=()=>{if(!res.writableEnded)controller.abort();};res.on('close',cancel);
       try{
         const config=await registry.config(req.headers['x-ai-provider']);if(!config.apiKey)return json(503,{error:'请先在设置 → API Key 中保存当前服务商的密钥|Save the current provider’s key in Settings → API Key first'});
-        const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>maxBytes)return json(413,{error:'业务快照超过 8 MB，本机助手暂不能处理此数据量|Business snapshot exceeds 8 MB, beyond the local assistant limit'});chunks.push(chunk);}
+        const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>maxBytes)return json(413,{error:'业务快照超过 8 MB，本机助手暂不能处理此数据量|Business snapshot exceeds 8 MB, beyond the local assistant limit'},{Connection:'close'});chunks.push(chunk);}
         let form;try{form=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{return json(400,{error:'查询内容格式无效|Invalid query payload'});}
         return json(200,await answerQuestion({form,config,generate:generateJSON,signal:controller.signal}));
       }catch(e){
@@ -123,7 +123,7 @@ export function createManifestServer({apiKey=process.env.GEMINI_API_KEY,model=pr
       }finally{clearTimeout(timer);res.off('close',cancel);}
     }
     if(req.method!=='POST'||req.url!=='/api/manifest/recognize')return json(404,{error:'Not found'});
-    if(req.headers.origin!=='http://'+host||req.headers['x-manifest-import']!=='1')return json(403,{error:'请从本机工作台发起识别|Use the local workbench'});
+    if(req.headers.origin!=='http://'+host||req.headers['x-manifest-import']!=='1'||req.headers['x-actor']!=='manager')return json(403,{error:'请从本机工作台发起识别|Use the local workbench'});
     const mode=req.headers['x-manifest-mode']||'receipt';
     if(!['auto','orders','receipt'].includes(mode))return json(400,{error:'清单识别方式无效|Invalid recognition mode'});
     let config;try{config=await registry.config(req.headers['x-ai-provider']);}catch(e){return json(e.status||503,{error:e.message});}
@@ -134,7 +134,7 @@ export function createManifestServer({apiKey=process.env.GEMINI_API_KEY,model=pr
     const cancel=()=>{if(!res.writableEnded)controller.abort();};res.on('close',cancel);
     try {
       const chunks=[];let size=0;
-      for await(const chunk of req){size+=chunk.length;if(size>maxBytes)return json(413,{error:'单份清单上限为 8 MB|The manifest limit is 8 MB'});chunks.push(chunk);}
+      for await(const chunk of req){size+=chunk.length;if(size>maxBytes)return json(413,{error:'单份清单上限为 8 MB|The manifest limit is 8 MB'},{Connection:'close'});chunks.push(chunk);}
       if(!size)return json(400,{error:'文件为空|Empty file'});
       const bytes=Buffer.concat(chunks);
       return json(200,{...await generate(config,bytes,mime,controller.signal,mode),provider:config.provider,model:config.model});

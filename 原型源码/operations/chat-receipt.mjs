@@ -1,4 +1,4 @@
-import {computed,ref} from 'vue';
+import {computed,ref,watch} from 'vue';
 import {readManifestFile,prepareManifestReceipt,recognizeAttachment} from './manifest-file.mjs';
 import {intakeIntent,applyIntakeChanges,intakeIssues,intakeFingerprint} from './assistant-intake.mjs';
 import {attachmentSheetIndex,orderFileKind,parseOrders,prepareOrders,orderPlan} from './online-orders.mjs';
@@ -8,7 +8,7 @@ import {code} from './model.mjs';
 
 export function useChatReceipt({state,boss,busy,connected,recognition,provider,questionPending,post,postSales,message,saleMessage,showSource,openPosted,scroll,t}){
   const phase=ref('idle'),name=ref(''),sheets=ref([]),sheet=ref(0),preview=ref(null),error=ref('');
-  let generation=0,controller,prepared,source,fingerprint,requestedKind;
+  let generation=0,controller,prepared,source,fingerprint,requestedKind,rawOrderRows=null;
   const ordersMode=ref(false),orders=ref([]),paidOnly=ref(false),costs=ref({}),orderPage=ref(1);
   const pageOrders=computed(()=>orders.value.slice((orderPage.value-1)*10,orderPage.value*10));
   const processing=computed(()=>['reading','recognizing','posting','postingOrders'].includes(phase.value));
@@ -17,7 +17,24 @@ export function useChatReceipt({state,boss,busy,connected,recognition,provider,q
   const stockLabels=computed(()=>new Map(state.value.units.filter(u=>u.stage==='ready').map(u=>[u.n,{
     value:u.n,label:[code(u.n),u.brand,u.model,u.serial].filter(Boolean).join(' · '),needsCost:cents(u.unitPrice)===null
   }])));
-  const optionsFor=row=>row.options.map(n=>stockLabels.value.get(n)).filter(Boolean);
+  const optionsFor=row=>{
+    const items=row.options.map(n=>stockLabels.value.get(n)).filter(Boolean);
+    const present=new Set(items.map(o=>o.value));
+    for(const n of row.selected||[]){
+      if(!present.has(n))items.push({value:n,label:code(n)+' · '+t('已离库或已变更','No longer ready'),disable:true});
+    }
+    return items;
+  };
+  // Keep available stock options synced if ready inventory changes while reviewing orders.
+  watch(()=>state.value.revision,()=>{
+    if(phase.value!=='orders'||!rawOrderRows)return;
+    const fresh=new Map(prepareOrders(state.value,rawOrderRows.map(r=>({...r,selected:[]}))).map(r=>[r.row,r]));
+    for(const row of orders.value){
+      const next=fresh.get(row.row);
+      if(!next)continue;
+      row.options=next.options;row.exact=next.exact;row.specific=next.specific;
+    }
+  });
   function deferOrder(row,flag){for(const r of orders.value)if(r.order.toLowerCase()===row.order.toLowerCase())r.defer=flag;}
   function orderMessage(key){
     const labels={posted:['订单已登记，跳过','Order already posted, skipped'],excluded:['订单未付款、已取消或有退款，跳过','Unpaid, cancelled or refunded order, skipped'],
@@ -37,10 +54,11 @@ export function useChatReceipt({state,boss,busy,connected,recognition,provider,q
     return doc.lines.some(row=>row.listed===''||row.listed==null)||doc.lines.reduce((sum,row)=>sum+Number(row.listed),0)!==Number(doc.quantity);
   });
   function reset(){
-    generation++;controller?.abort();controller=null;prepared=null;source=null;fingerprint='';requestedKind=null;
+    generation++;controller?.abort();controller=null;prepared=null;source=null;fingerprint='';requestedKind=null;rawOrderRows=null;
     phase.value='idle';name.value='';sheets.value=[];sheet.value=0;preview.value=null;error.value='';
     ordersMode.value=false;orders.value=[];paidOnly.value=false;costs.value={};orderPage.value=1;
   }
+  function clearHint(){requestedKind=null;}
   function cancel(){
     if(phase.value==='idle'||phase.value==='posting'||phase.value==='postingOrders')return;
     const wasOrders=ordersMode.value;
@@ -92,7 +110,8 @@ export function useChatReceipt({state,boss,busy,connected,recognition,provider,q
       if(documentKind==='unrelated')throw Error('没有识别到采购清单或销售订单，请检查附件内容|No purchase manifest or sales order was found in this attachment');
       ordersMode.value=documentKind==='orders';
       if(documentKind==='orders'){
-        orders.value=prepareOrders(state.value,parseOrders(detected?recognizedOrderTable(detected.orders):tab.data));
+        rawOrderRows=parseOrders(detected?recognizedOrderTable(detected.orders):tab.data);
+        orders.value=prepareOrders(state.value,rawOrderRows.map(r=>({...r,selected:[]})));
         phase.value='orders';scroll();return;
       }
       fingerprint=await intakeFingerprint(prepared.file);
@@ -157,13 +176,14 @@ export function useChatReceipt({state,boss,busy,connected,recognition,provider,q
       if(kind){message('user',text);void recognize(kind);return true;}
     }
     if(phase.value==='orders'){
-      if(/^(确认|确认(?:线上)?出库|确认扣减库存|confirm(?: (?:online )?(?:sales|dispatch))?)[。.!！]?$/i.test(text)){
+      const cleaned=text.trim().replace(/[。.!！]+$/,'').trim();
+      if(/^(?:(?:好的?|没问题|信息无误)[,，\s]+)?(?:请)?(?:确认|确认(?:线上)?出库|确认扣减库存|confirm(?:\s+(?:(?:this|the|online)\s+)*(?:sales?|dispatch|orders?))?)$/i.test(cleaned)){
         saleMessage('user',text);
         if(plan.value.errors.size||!plan.value.units)error.value=t('请先核对待处理的订单，并至少匹配一台可出库设备。','Resolve the outstanding lines and match at least one ready device.');
         else void confirmOrders();
         return true;
       }
-      if(/^(取消(?:出库|导入)?|cancel(?: import)?)$/i.test(text)){saleMessage('user',text);cancel();return true;}
+      if(/^(?:请)?(?:取消(?:这次|本次)?(?:出库|导入|订单)?|放弃(?:出库|导入|订单)|cancel(?:\s+(?:(?:this|the)\s+)?(?:import|sales?|orders?))?)$/i.test(cleaned)){saleMessage('user',text);cancel();return true;}
     }
     if(canAttach.value&&/((?:网店|网购|电商|线上|销售)(?:销售)?(?:订单|清单)|online orders?|shop orders?)/i.test(text)&&/(导入|上传|扣减|调整|出库|import|upload|deduct)/i.test(text)){
       requestedKind='orders';saleMessage('user',text);saleMessage('assistant',t('请把订单发到对话里，我会匹配待售设备并列出库存变化。','Attach the orders to match ready devices and review the stock change.'));return true;
@@ -187,6 +207,6 @@ export function useChatReceipt({state,boss,busy,connected,recognition,provider,q
     return true;
   }
   function openOriginal(){if(phase.value==='preview'&&source&&boss.value)showSource(preview.value,source);}
-  return {phase,name,sheets,sheet,preview,error,issues,quantityMismatch,processing,canRetry,canAttach,choose,acceptFile,drop,paste,recognize,confirm,cancel,reset,leave,handleText,openOriginal,openPosted,
+  return {phase,name,sheets,sheet,preview,error,issues,quantityMismatch,processing,canRetry,canAttach,choose,acceptFile,drop,paste,recognize,confirm,cancel,reset,clearHint,leave,handleText,openOriginal,openPosted,
     ordersMode,orders,paidOnly,costs,stockLabels,optionsFor,deferOrder,plan,orderMessage,pageOrders,orderPage,confirmOrders};
 }

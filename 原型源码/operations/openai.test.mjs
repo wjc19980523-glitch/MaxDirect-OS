@@ -43,7 +43,7 @@ test('provider activation rejects stale, unknown and concurrent selections',asyn
 });
 async function server(t,options){const s=createManifestServer(options);await new Promise(r=>s.listen(0,'127.0.0.1',r));t.after(()=>new Promise(r=>{s.closeAllConnections();s.close(r)}));return 'http://127.0.0.1:'+s.address().port;}
 const settings=(url,route,body,headers={})=>fetch(url+'/api/settings/'+route,{method:body?'POST':'GET',headers:{Origin:url,'X-Settings-Request':'1','X-Actor':'manager','Content-Type':'application/json',...headers},...(body?{body:JSON.stringify(body)}:{})});
-const recognize=(url,provider,mime='text/plain')=>fetch(url+'/api/manifest/recognize',{method:'POST',headers:{Origin:url,'X-Manifest-Import':'1','Content-Type':mime,...(provider?{'X-AI-Provider':provider}:{})},body:'fixture'});
+const recognize=(url,provider,mime='text/plain')=>fetch(url+'/api/manifest/recognize',{method:'POST',headers:{Origin:url,'X-Manifest-Import':'1','X-Actor':'manager','Content-Type':mime,...(provider?{'X-AI-Provider':provider}:{})},body:'fixture'});
 test('new settings endpoints enforce owner and origin checks',async t=>{
   const url=await server(t,{apiKey:'',openaiKey:''});
   assert.equal((await settings(url,'ai',null,{'X-Actor':'zhou'})).status,403);assert.equal((await settings(url,'openai',null,{Origin:'http://foreign.invalid'})).status,403);

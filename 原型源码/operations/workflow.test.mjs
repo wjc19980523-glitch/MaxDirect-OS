@@ -61,3 +61,18 @@ test('upgrade retires the verification queue and leaves posted costs and histori
   assert.ok(!('prep' in s.routes)&&!s.policy&&!('prepOwner' in u));
   handle(s,u,'lin','cleaned');assert.equal(u.stage,'ready');
 });
+
+test('changing a device from laptop to desktop clears screen and battery specs, and failed claim/complete mutate nothing',()=>{
+  const s=fresh(),u=s.units[0];
+  const beforeClaim=structuredClone(s);
+  assert.throws(()=>claim(s,'zhou','inspect',[{n:u.n,revision:u.revision},{n:999,revision:0}],now));
+  assert.deepEqual(s,beforeClaim);
+  claim(s,'zhou','inspect',[{n:u.n,revision:u.revision}],now);
+  const beforeComplete=structuredClone(s);
+  assert.throws(()=>complete(s,'zhou','inspect',[{...formFor(u,'inspect'),result:'pass',type:'laptop',brand:'X',model:'Y',serial:'SN-MUT',spec:{cpu:'',ram:'',disk:''}}],now));
+  assert.deepEqual(s,beforeComplete);
+  complete(s,'zhou','inspect',[{...formFor(u,'inspect'),result:'fail',type:'laptop',brand:'Dell',model:'5420',spec:{cpu:'i5',ram:'16GB',disk:'256GB',screen:'14 FHD',battery:'90%'},faults:['black']}],now);
+  handle(s,u,'chen','fixed',{note:'Fixed'});
+  handle(s,u,'zhou','pass',{type:'desktop',brand:'Dell',model:'OptiPlex',spec:{cpu:'i5',ram:'16GB',disk:'256GB'}});
+  assert.equal(u.type,'desktop');assert.equal(u.spec.screen,'');assert.equal(u.spec.battery,'');
+});

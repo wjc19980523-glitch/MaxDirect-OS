@@ -141,3 +141,36 @@ test('timeout cancels the provider call and returns a useful failure',async t=>{
   let aborted=false;const url=await server(t,{apiKey:'test',timeoutMs:30,send:async(_,o)=>new Promise((_,reject)=>o.signal.addEventListener('abort',()=>{aborted=true;reject(o.signal.reason);} ))});
   const response=await post(url,form());assert.equal(response.status,504);assert.equal(aborted,true);
 });
+
+test('history omits internal timing tokens, captures same-day corrections, and aligns overdue and draft batch filters',()=>{
+  const s=exampleState('2026-12-01T00:00:00Z'),recId=s.receipts[0].id;
+  s.units=[];
+  for(let i=1;i<=800;i++){
+    const t1=new Date(Date.parse('2026-11-01T00:00:00Z')+i*600000).toISOString();
+    const t2=new Date(Date.parse('2026-11-01T00:00:00Z')+i*600000+300000).toISOString();
+    s.units.push({n:i,receipt:recId,brand:'Dell',model:'5420',type:'laptop',serial:'SN'+i,stage:'triage',wh:'qa',owner:'',revision:2,spec:{},prep:{drive:1,wipe:'erased',system:'installed'},
+      history:[{kind:'claim',at:t1,by:'zhou',from:'inspect',wh:'qa'},{kind:'complete',at:t2,by:'zhou',from:'inspect',to:'triage',wh:'qa',result:'pass'}]});
+  }
+  const single=queryBusiness(s,{entity:'history',asset:'AU-1001'},Date.parse('2026-12-01T00:00:00Z'));
+  assert.equal(single.data.taskDetails.total,1);
+  assert.equal(single.data.taskDetails.rows[0].timingToken,undefined);
+  const many=queryBusiness(s,{entity:'history',employee:'zhou',limit:10},Date.parse('2026-12-01T00:00:00Z'));
+  assert.ok(many.data.taskDetails.rows.length>0);
+  // Same-day correction on an older task appears in today's history query.
+  saveWorkCalendar(s,'manager',{revision:0,rule:calendarDraft(s.zone,'2026-10-01'),exceptions:[]},'2026-12-01T00:00:00Z');
+  saveTaskCorrection(s,'manager',{n:1,taskId:'1-0',revision:2,zone:s.zone,mode:'set',end:'2026-11-01T11:12',reason:'补核'},'2026-12-01T02:00:00Z');
+  const todayHistory=queryBusiness(s,{entity:'history',period:'today'},Date.parse('2026-12-01T03:00:00Z'));
+  assert.equal(todayHistory.data.taskDetails.total,1);
+  // Overdue boss claim and stage-filtered employee overdue counts stay consistent.
+  s.units.push({n:901,receipt:recId,stage:'repair',owner:'zhou',wh:'bench',revision:1,spec:{},history:[{kind:'claim',by:'zhou',from:'repair',at:'2026-12-01T09:00:00+11:00'}]});
+  s.units.push({n:902,receipt:recId,stage:'inspect',owner:'manager',wh:'qa',revision:1,spec:{},history:[{kind:'claim',by:'manager',from:'inspect',at:'2026-12-01T09:00:00+11:00'}]});
+  s.taskReminders={revision:1,enabled:true,minutes:60,changes:[]};
+  const checkAt=Date.parse('2026-12-01T11:30:00+11:00');
+  const allOverdue=queryBusiness(s,{entity:'employees'},checkAt).data.overdueDevicesNow;
+  assert.deepEqual(allOverdue.rows.map(r=>r.asset).sort(),['AU-1901','AU-1902']);
+  const inspectOnly=queryBusiness(s,{entity:'employees',employee:'zhou',stage:'inspect'},checkAt).data;
+  assert.equal(inspectOnly.rows[0].overdueNow,0);assert.equal(inspectOnly.overdueDevicesNow.total,0);
+  // Draft batch matches its receiving warehouse.
+  const draftBatch=queryBusiness(s,{entity:'batches',batchStatus:'draft',warehouse:'qa'},checkAt).data;
+  assert.equal(draftBatch.total,1);
+});

@@ -70,18 +70,28 @@ export function attachmentSheetIndex(sheets){
 }
 const foreign=/\b(?:USD|NZD|CAD|GBP|EUR|CNY|JPY|HKD|SGD|RMB)\b|US\$|NZ\$|CA\$|美元|人民币|[€£¥￥]/i;
 function money(v){
-  const plain=text(v).replace(/^(?:AUD\s*|AU?\$\s*|\$\s*)+/i,'');
+  const plain=text(v).replace(/^(?:AUD\s*|AU?\$\s*|\$\s*)+/i,'').replace(/(?:\s*(?:AUD|澳元|澳币))+$/i,'').trim();
   if(!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(plain))return null;
   return cents(plain.replaceAll(',',''));
 }
+function discountAmount(v){
+  const raw=text(v);
+  if(!raw)return 0;
+  return money(raw.replace(/^-\s*/,''));
+}
+const placeholder=/^(?:[-—–]+|n\/?a|none|null|nil|no|false|无|否|未取消|未退款|无退款|0(?:\.0+)?)$/i;
+const cleanState=s=>s.replace(/\b(?:no|not|non|un)[-\s]*(?:refund(?:ed|able)?|cancel(?:led|ed)?)\b|无退款|未退款|未取消/gi,'').replace(/^[\s·,;/|+-]+|[\s·,;/|+-]+$/g,'');
 const blocked=/cancel|refund|unpaid|not paid|pending payment|awaiting payment|void|chargeback|failed|partially paid|disputed|未支付|待支付|未付|待付|退款|取消|关闭|交易失败|拒付|退货|已退/;
 const settled=/^(paid|payment received|completed|complete|fulfilled|shipped|delivered|dispatched|payment complete|已付款|已支付|已发货|已签收|交易成功|已完成|已成交|已收货|已送达|待发货|待收货)$/;
 function stateOf(row){
-  const states=[row.payment,row.status,row.fulfillment].filter(Boolean).map(norm);
-  if(row.cancelled||states.some(s=>blocked.test(s))||(row.refund&&money(row.refund)!==0))return 'excluded';
-  if(row.payment&&!settled.test(norm(row.payment)))return 'review';
+  const states=[row.payment,row.status,row.fulfillment].filter(Boolean).map(v=>cleanState(norm(v))).filter(Boolean);
+  const cancelled=row.cancelled&&!placeholder.test(text(row.cancelled));
+  const refunded=row.refund&&!placeholder.test(text(row.refund))&&money(row.refund)!==0;
+  if(cancelled||states.some(s=>blocked.test(s))||refunded)return 'excluded';
+  const payment=row.payment?cleanState(norm(row.payment)):'';
+  if(payment&&!settled.test(payment))return 'review';
   if(states.some(s=>settled.test(s))||(row.paidOn&&Number.isFinite(Date.parse(row.paidOn))&&/\d{4}/.test(row.paidOn)))return 'sold';
-  if(!row.payment&&!row.status&&/^(unfulfilled|partially fulfilled|未发货|未履约)$/i.test(row.fulfillment||''))return 'unspecified';
+  if(!payment&&!row.status&&/^(unfulfilled|partially fulfilled|未发货|未履约)$/i.test(row.fulfillment||''))return 'unspecified';
   return states.length?'review':'unspecified';
 }
 export function parseOrders(rows){
@@ -97,10 +107,9 @@ export function parseOrders(rows){
     const qty=Number(row.qty||((row.asset||row.serial)?1:NaN));
     const priceText=row.price||row.total||'',currencyHeaders=rows[start].filter((v,j)=>keys[j]==='price'||keys[j]==='total');
     const otherCurrency=foreign.test([row.price,row.total,...currencyHeaders].join(' '))||!!row.currency&&!/^(?:aud|澳元|澳币|a\$|au\$)$/i.test(row.currency);
-    const unit=money(row.price),line=money(row.total),discount=row.discount?money(row.discount):0;
-    const net=unit===null||discount===null?null:unit*qty-discount;
-    const perUnit=unit!==null&&!row.discount?unit:net!==null&&Number.isSafeInteger(net)&&net>=0&&net%qty===0?net/qty:
-      unit===null&&line!==null&&line%qty===0?line/qty:null;
+    const unit=money(row.price),line=money(row.total),discount=discountAmount(row.discount);
+    const net=discount===null?null:unit!==null?unit*qty-discount:line!==null?line-discount:null;
+    const perUnit=unit!==null&&!row.discount?unit:net!==null&&Number.isSafeInteger(net)&&net>=0&&net%qty===0?net/qty:null;
     result.push({...row,sourcePrice:row.price,qty:Number.isSafeInteger(qty)&&qty>0?qty:0,order:text(row.order),statusType:stateOf(row),otherCurrency,
       price:!otherCurrency&&priceText&&Number.isSafeInteger(perUnit)?(perUnit/100).toFixed(2):'',selected:[],omit:false});
   }
@@ -122,8 +131,8 @@ function postedOrders(units){
 function existingLine(previous,lineId,key,qty){
   if(!previous?.length)return null;
   const stable=lineId&&previous.every(s=>s.lineId);
-  const same=previous.filter(s=>stable?norm(s.lineId)===norm(lineId):s.lineKey===key);
-  if(stable&&!same.length)return null;
+  const same=previous.filter(s=>stable?norm(s.lineId)===norm(lineId):key&&s.lineKey===key);
+  if(!same.length&&(stable||(key&&previous.every(s=>s.lineKey))))return null;
   return same.length&&same.length===qty?'posted':'changed';
 }
 function matchingStock(row,stock,knownSerials){

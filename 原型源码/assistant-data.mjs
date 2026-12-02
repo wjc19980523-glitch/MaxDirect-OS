@@ -89,9 +89,10 @@ export function queryBusiness(s,input,now=Date.now()){
         ...(q.entity==='sales'?{bySaleChannel:group(rows,recordedSaleChannel),revenueAUD:sum(rows.map(u=>u.sale.priceCents))/100,soldCostAUD:sum(rows.map(u=>u.sale.costCents))/100,saleLessPurchaseAUD:sum(rows.map(u=>u.sale.priceCents-u.sale.costCents))/100}: {})}};
   }else if(q.entity==='batches'){
     const reports=new Map(batchReport(s.receipts,s.units).map(r=>[r.id,r]));
+    const hasUnitOnlyFilter=['asset','brand','model','config','employee','stage'].some(k=>q[k])||q.inventory!=='all'||q.claim!=='all'||q.saleChannel!=='all';
     const rows=s.receipts.filter(r=>matchBatch(r.id)&&matches(q.search,r.batch,r.seller,r.id)&&(q.period==='all'||inRange(r.date))&&
       (q.batchStatus==='all'||q.batchStatus==='draft'&&!r.posted||reports.get(r.id)?.status===q.batchStatus)&&
-      (!['asset','brand','model','config','warehouse','employee','stage'].some(k=>q[k])&&q.inventory==='all'&&q.claim==='all'&&q.saleChannel==='all'||s.units.some(u=>u.receipt===r.id&&unitMatch(u,{search:false})))).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+      (!hasUnitOnlyFilter&&!q.warehouse||(r.posted?s.units.some(u=>u.receipt===r.id&&unitMatch(u,{search:false})):!hasUnitOnlyFilter&&matchWarehouse(r.wh)))).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
     data={source:report('batches'),dateBasis:'receiving date',...page(rows,r=>{const p=reports.get(r.id);return {source:ref(r.posted?'batch':'receipt',r.id,r.batch),batch:r.batch,seller:r.seller,date:r.date,posted:r.posted,quantity:r.quantity,totalAUD:r.total,
       receivedAt:r.at||null,warehouse:warehouse(r.wh),lines:r.lines||[],counts:p?.counts||{},stages:p?.stages||{},totalDevices:p?.total||0,settled:p?.settled||0,settledPercent:p?Math.round(p.ratio*10000)/100:0,settledMeaning:'待售 + 已售 + 报废；不代表全部可售',
       matchingDevices:s.units.filter(u=>u.receipt===r.id&&unitMatch(u,{search:false})).length};}),summary:{batches:rows.length,posted:rows.filter(r=>r.posted).length}};
@@ -99,15 +100,18 @@ export function queryBusiness(s,input,now=Date.now()){
     // Compute serial timing across every task before filtering: otherwise queue gaps are counted twice.
     const records=taskRecords(s.units),unitMap=new Map(s.units.map(u=>[u.n,u]));
     const filtered=records.filter(r=>(!q.stage||r.from===q.stage)&&unitMatch(unitMap.get(r.n),{current:false,search:false}));
+    const filteredIds=new Set(filtered.map(r=>r.id));
     const overdue=overdueTasks(records,s.workCalendar,reminderSettings(s),now);
     const rows=s.employees.filter(p=>matchPerson(p.id)&&matches(q.search,p.name,p.englishName,p.id,p.username)&&(q.employeeStatus==='all'||(q.employeeStatus==='deleted')===!!p.deletedAt)).map(p=>{
       const stats=taskRange(filtered,p.id,range.start,range.end,s.zone,now,s.workCalendar);
       return {id:p.id,name:p.name,username:p.username,role:staffRoles[s.roles?.[p.id]]?.[0]||'',deletedAt:p.deletedAt||null,countedHours:stats.hours,
         completedOperations:stats.done.length,operationsPerHour:stats.hours?Number((stats.done.length/stats.hours).toFixed(2)):null,pendingInRange:stats.pending,rework:stats.rework,missingClaimTimes:stats.missing,
-        completedByStage:group(stats.done,r=>r.from),overdueNow:overdue.filter(r=>r.by===p.id).length,
+        completedByStage:group(stats.done,r=>r.from),overdueNow:overdue.filter(r=>r.by===p.id&&filteredIds.has(r.id)).length,
         currentClaims:s.units.filter(u=>u.owner===p.id).length};
     }).sort((a,b)=>{const key=({completed:'completedOperations',hours:'countedHours',pending:'pendingInRange'})[q.sort]||'operationsPerHour';return (b[key]||0)-(a[key]||0)||a.name.localeCompare(b.name);});
-    const selectedPeople=new Set(rows.map(p=>p.id)),late=overdue.filter(r=>selectedPeople.has(r.by)&&filtered.some(f=>f.id===r.id));
+    const selectedPeople=new Set(rows.map(p=>p.id));
+    if(q.employeeStatus!=='deleted'&&matchPerson('manager')&&matches(q.search,'manager','老板','Owner'))selectedPeople.add('manager');
+    const late=overdue.filter(r=>selectedPeople.has(r.by)&&filteredIds.has(r.id));
     data={source:report('accounts'),...page(rows,p=>({...p,source:ref('employee',p.id,p.name,{range})})),summary:{employees:rows.length,countedHours:sum(rows.map(p=>p.countedHours)),completedOperations:sum(rows.map(p=>p.completedOperations))},
       overdueDevicesNow:page(late,r=>({source:sourceDevice(unitMap.get(r.n)),asset:code(r.n),employee:person(r.by),stage:r.from,workingMinutesAwaitingResult:r.waitingMs/60000,overdueMinutes:r.overdueMs/60000})),reminders:reminderSettings(s),
       rules:'工时与员工账号页一致：按员工实际提交顺序连续计时、批量提交分摊、扣除已配置的非工作时段，应用老板工时修正。完成量为工序台次；效率=完成台次/范围内计入工时，含进行中工时，不代表维修难度或质量。作息设置生效前沿用历史计时，不能声称已扣除当时休息。',scheduleConfigured:!!s.workCalendar?.periods?.length};
@@ -116,16 +120,32 @@ export function queryBusiness(s,input,now=Date.now()){
     data={source:report('warehouses'),scope:'当前在库，不包括已售与已报废',...page(rows,w=>{const units=s.units.filter(u=>u.wh===w.id&&!['sold','scrap'].includes(u.stage)&&unitMatch(u,{search:false}));return {...w,source:ref('warehouse',w.id,w.name),stock:units.length,byStage:group(units,u=>u.stage),byBrand:group(units,u=>u.brand)};})};
   }else if(q.entity==='history'){
     const units=s.units.filter(u=>unitMatch(u,{current:false})),unitMap=new Map(units.map(u=>[u.n,u]));
-    const records=taskRecords(s.units).filter(r=>unitMap.has(r.n)&&matchPerson(r.by)&&(!q.stage||r.from===q.stage)&&(q.period==='all'||eventInRange(r.end||r.start)));
+    const todaySite=siteDay(now,s.zone);
+    const recordInRange=r=>{
+      if(q.period==='all')return true;
+      if(eventInRange(r.end||r.start)||(r.corrections||[]).some(c=>eventInRange(c.at)))return true;
+      if(r.status==='active'&&r.start){try{const startDay=siteDay(r.start,s.zone);return startDay<=range.end&&todaySite>=range.start;}catch{return false;}}
+      return false;
+    };
+    const records=taskRecords(s.units).filter(r=>unitMap.has(r.n)&&matchPerson(r.by)&&(!q.stage||r.from===q.stage)&&recordInRange(r));
     const events=units.flatMap(u=>u.history.filter(h=>matchPerson(h.by)&&(!q.stage||h.from===q.stage||h.to===q.stage)&&(q.period==='all'||eventInRange(h.at))).map(h=>({...h,asset:code(u.n),n:u.n,employee:person(h.by),warehouse:warehouse(h.wh)}))).sort((a,b)=>(b.at||'').localeCompare(a.at||''));
     data={source:report('batches'),dateBasis:'event timestamp in site time zone',...page(events,h=>({...h,source:sourceDevice(unitMap.get(h.n))})),
-      taskDetails:page(records,r=>({...r,source:sourceDevice(unitMap.get(r.n)),employee:person(r.by),countedHours:taskWorkingMilliseconds(r,now,s.workCalendar)===null?null:taskWorkingMilliseconds(r,now,s.workCalendar)/3600000}))};
+      taskDetails:page(records,r=>{
+        const ms=taskWorkingMilliseconds(r,now,s.workCalendar);
+        return {id:r.id,n:r.n,asset:code(r.n),by:r.by,employee:person(r.by),from:r.from,start:r.start,end:r.end,status:r.status,
+          timingStart:r.timingStart,adjustedEnd:r.adjustedEnd||null,linkNext:Boolean(r.linkNext),sharedTiming:Boolean(r.sharedTiming),
+          timingState:r.timingState,timingSpans:r.timingSpans,corrections:r.corrections,event:r.event,
+          countedHours:ms===null?null:ms/3600000,source:sourceDevice(unitMap.get(r.n))};
+      })};
   }else{
     data={source:ref('calendar','workCalendar','工作时间与提醒设置'),zone:s.zone,routes:s.routes,workCalendar:s.workCalendar,taskReminders:reminderSettings(s),scope:'业务作息、仓库分配和提醒设置；不包含密钥或登录凭据'};
   }
   // Bound detail output, never silently turn a partial list into a total count.
   let truncated=false;
-  while(JSON.stringify(data).length>42000&&data.rows?.length){data.rows.pop();data.shown=data.rows.length;data.hasMore=true;truncated=true;}
+  const trimList=list=>{
+    while(JSON.stringify(data).length>42000&&list?.rows?.length){list.rows.pop();list.shown=list.rows.length;list.hasMore=true;truncated=true;}
+  };
+  trimList(data);trimList(data.taskDetails);trimList(data.overdueDevicesNow);
   if(JSON.stringify(data).length>60000)err('此次查询结果过大，请指定员工、设备或日期范围|Query result too large. Specify an employee, asset or date range');
   return {query:q,range,zone:s.zone,asOf:new Date(now).toISOString(),data,truncated,sources:[...sources.values()]};
 }

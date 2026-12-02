@@ -28,6 +28,7 @@
     </q-list></q-scroll-area>
   </q-drawer>
   <q-page-container>
+    <q-banner v-if="connected&&!persistent" role="alert" class="bg-orange-1 text-orange-10 q-ma-md" data-non-persistent>{{t('当前浏览器未启用本地持久存储，业务记录仅暂存在内存中，刷新或关闭页面后会丢失。请改用普通浏览窗口并允许站点数据存储。','Local persistent storage is unavailable in this browser. Records are kept in memory only and will be lost on reload. Use a normal window with site storage enabled.')}}</q-banner>
     <q-banner v-if="error&&!modal&&!activeDevice" role="alert" class="bg-red-1 text-negative q-ma-md">{{error}}</q-banner>
     <template v-if="page==='home'">{{ FACTORY_HOME }}</template>
     <q-page v-else class="fos-page">
@@ -102,7 +103,7 @@
           <q-input v-model="query" dense outlined rounded debounce="300" :placeholder="page==='warehouses'?t('编码 / 名称','Code / name'):listPage==='receipts'?t('批次 / 卖家 / 设备号','Batch / seller / asset'):t('设备号 / 批次 / 型号','Asset / batch / model')" style="width:220px"><template #append><q-icon name="search"/></template></q-input>
         </div>
         <q-table :key="page+station" :rows="tableRows" :columns="tableColumns" row-key="key" flat bordered :loading="busy&&!connected" :pagination="{rowsPerPage:0}" hide-pagination :no-data-label="t('暂无匹配记录','No matching records')" class="fos-warehouses-table">
-          <template #header-cell-select="p"><q-th :props="p"><q-checkbox dense :model-value="visible.length>0&&chosen.length===visible.length" :aria-label="t('全选','Select all')" @update:model-value="toggleAll"/></q-th></template>
+          <template #header-cell-select="p"><q-th :props="p"><q-checkbox dense :model-value="pageAllSelected" :aria-label="t('全选当前页','Select all on this page')" @update:model-value="toggleAll"/></q-th></template>
           <template #body-cell-select="p"><q-td :props="p"><q-checkbox dense v-model="selection" :val="p.row.n" :data-select="p.row.n" :aria-label="M.code(p.row.n)"/></q-td></template>
           <template #body-cell-code="p"><q-td :props="p"><q-btn flat dense no-caps color="primary" class="text-weight-medium" :label="p.value" @click="openTableRow(p.row)"><q-tooltip class="bg-amber text-black shadow-4 fos-tooltip">{{t('查看详情','View details')}}</q-tooltip></q-btn></q-td></template>
           <template #body-cell-equipment="p"><q-td :props="p">{{p.value}}<div class="text-caption text-grey-7">{{summary(p.row)}}</div></q-td></template>

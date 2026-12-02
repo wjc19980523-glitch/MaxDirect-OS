@@ -11,7 +11,7 @@ async function start(t,options){
   t.after(()=>{server.closeAllConnections();server.close();});
   return 'http://127.0.0.1:'+server.address().port;
 }
-const post=(url,body='manifest',mime='application/pdf',headers={})=>fetch(url+'/api/manifest/recognize',{method:'POST',headers:{Origin:url,'Content-Type':mime,'X-Manifest-Import':'1',...headers},body});
+const post=(url,body='manifest',mime='application/pdf',headers={})=>fetch(url+'/api/manifest/recognize',{method:'POST',headers:{Origin:url,'Content-Type':mime,'X-Manifest-Import':'1','X-Actor':'manager',...headers},body});
 
 test('automatic document reading preserves the classified direction and order identifiers, including refunds',async t=>{
   const order=Object.fromEntries(Object.keys(orderColumns).map(k=>[k,'']));
@@ -68,6 +68,7 @@ test('invalid inputs and cross-origin calls never reach Gemini',async t=>{
   assert.equal((await post(url,'data','application/zip')).status,415);
   assert.equal((await post(url,'data','application/pdf',{Origin:'http://unrelated.invalid'})).status,403);
   assert.equal((await post(url,'data','application/pdf',{'X-Manifest-Import':''})).status,403);
+  assert.equal((await post(url,'data','application/pdf',{'X-Actor':'zhou'})).status,403);
   assert.equal((await post(url,Buffer.alloc(maxBytes+1))).status,413);
   assert.equal(calls,0);
   const unconfigured=await start(t,{apiKey:'',send:async()=>{calls++;throw Error('must not call');}});

@@ -50,7 +50,7 @@ async function recognizeSource(source,provider,signal,mode='receipt'){
   const timeout=AbortSignal.timeout(130000);
   try{
     const response=await fetch('/api/manifest/recognize',{method:'POST',
-      headers:{'X-Manifest-Import':'1','X-Manifest-Mode':mode,'X-AI-Provider':provider,'Content-Type':isTable?'text/plain':source.blob.type},
+      headers:{'X-Manifest-Import':'1','X-Actor':'manager','X-Manifest-Mode':mode,'X-AI-Provider':provider,'Content-Type':isTable?'text/plain':source.blob.type},
       body,signal:signal?AbortSignal.any([signal,timeout]):timeout});
     const data=await response.json();
     if(!response.ok)throw Error(data.error||'识别失败|Recognition failed');

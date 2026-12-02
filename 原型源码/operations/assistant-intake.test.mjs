@@ -65,3 +65,16 @@ test('posting uses one owner transaction, stores the source, rejects concurrent 
   assert.deepEqual(intakeIssues(s,other),[]);
   await commit(other);assert.equal((await db.read('live')).units.length,4);
 });
+
+test('intake fingerprint falls back to identical SHA-256 when Web Crypto subtle is unavailable',async()=>{
+  const file=new Blob(['offline-manifest-content-2026']);
+  const nativeHash=await intakeFingerprint(file);
+  const original=globalThis.crypto;
+  Object.defineProperty(globalThis,'crypto',{value:{},configurable:true});
+  try{
+    const fallbackHash=await intakeFingerprint(file);
+    assert.equal(fallbackHash,nativeHash);
+  }finally{
+    Object.defineProperty(globalThis,'crypto',{value:original,configurable:true});
+  }
+});

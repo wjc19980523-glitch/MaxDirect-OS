@@ -1,7 +1,8 @@
 import {ref,computed,nextTick} from 'vue';
 import {assistantSnapshot} from './assistant-snapshot.mjs';
+import {id} from './model.mjs';
 
-export function useAssistant({state,boss,busy,connected,recognition,provider,refresh,t,handleIntake,resetIntake,intakeBusy}){
+export function useAssistant({state,boss,busy,connected,recognition,provider,refresh,t,handleIntake,resetIntake,clearIntakeHint,intakeBusy}){
   const draft=ref(''),messages=ref([]),pending=ref(false),error=ref('');
   let controller,sequence=0,current=null;
   const canCompose=computed(()=>boss.value&&connected.value&&!busy.value&&!pending.value&&!intakeBusy?.());
@@ -18,10 +19,11 @@ export function useAssistant({state,boss,busy,connected,recognition,provider,ref
     if(question.length>4000){error.value=t('问题请控制在 4000 字以内。','Keep the question within 4000 characters.');return;}
     error.value='';
     if(handleIntake?.(question)){draft.value='';return;}
+    clearIntakeHint?.();
     if(!available.value){error.value=t('业务问答需要先设置 API Key。网店订单可以直接导入。','Configure an API key for business questions. Online orders can be imported directly.');return;}
     pending.value=true;const token=++sequence;controller=new AbortController();
     const history=messages.value.filter(m=>!m.kind).slice(-10).map(m=>({role:m.role,text:m.text}));
-    current={id:crypto.randomUUID(),role:'user',text:question};messages.value.push(current);draft.value='';scroll();
+    current={id:id(),role:'user',text:question};messages.value.push(current);draft.value='';scroll();
     try{
       await refresh();if(token!==sequence||!boss.value)return;
       const payload=JSON.stringify({question,history,snapshot:assistantSnapshot(state.value),lang:t('zh','en')});
@@ -30,18 +32,18 @@ export function useAssistant({state,boss,busy,connected,recognition,provider,ref
         signal:AbortSignal.any([controller.signal,AbortSignal.timeout(125000)])});
       const value=await response.json();if(!response.ok)throw Error(value.error||'助手查询失败，请重试|Assistant query failed. Retry');
       if(token!==sequence||!boss.value)return;
-      messages.value.push({id:crypto.randomUUID(),role:'assistant',text:value.answer,sources:value.sources||[],asOf:value.asOf,revision:value.revision,model:value.model,provider:value.provider||provider.value});
+      messages.value.push({id:id(),role:'assistant',text:value.answer,sources:value.sources||[],asOf:value.asOf,revision:value.revision,model:value.model,provider:value.provider||provider.value});
       messages.value=messages.value.slice(-40);scroll();
     }catch(e){if(token===sequence){messages.value=messages.value.filter(m=>m.id!==current?.id);draft.value=question;const parts=String(e.message).split('|');error.value=e.name==='TimeoutError'?t('回答超时，请重试或缩小范围。','The answer timed out. Retry or narrow the query.'):parts.length>1?t(parts[0],parts[1]):t('暂时无法连接助手，请确认本机服务已启动。','Cannot reach the assistant. Check the local service.');}}
     finally{if(token===sequence){pending.value=false;controller=null;current=null;}}
   }
   function stop(){sequence++;controller?.abort();controller=null;pending.value=false;if(current){draft.value=current.text;messages.value=messages.value.filter(m=>m.id!==current.id);current=null;}}
   function addIntakeMessage(role,text,receiptId){
-    messages.value=[...messages.value,{id:crypto.randomUUID(),kind:'intake',role,text,receiptId}].slice(-40);
+    messages.value=[...messages.value,{id:id(),kind:'intake',role,text,receiptId}].slice(-40);
     scroll();
   }
   function addSaleMessage(role,text){
-    messages.value=[...messages.value,{id:crypto.randomUUID(),kind:'sale',role,text}].slice(-40);scroll();
+    messages.value=[...messages.value,{id:id(),kind:'sale',role,text}].slice(-40);scroll();
   }
   function clear(){stop();resetIntake?.();draft.value='';messages.value=[];error.value='';}
   function keydown(e){if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&!e.isComposing){e.preventDefault();void ask();}}

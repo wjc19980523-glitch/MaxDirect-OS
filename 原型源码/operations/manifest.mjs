@@ -43,7 +43,7 @@ export function parseCsv(input) {
 }
 const foreign = /\b(?:USD|NZD|CNY|HKD|CAD|EUR|GBP|JPY|RMB|SGD)\b|美元|人民币|美金|欧元|英镑|新西兰元|US\$|NZ\$|HK\$|CA\$|[¥￥€£]/i;
 function amount(value) {
-  const raw=text(value).replace(/^(?:AUD\s*|AU?\$\s*|\$\s*)+/i,'').trim();
+  const raw=text(value).replace(/^(?:AUD\s*|AU?\$\s*|\$\s*)+/i,'').replace(/(?:\s*(?:AUD|澳元|澳币))+$/i,'').trim();
   if(!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(raw))return '';
   const result=raw.replaceAll(',','');
   return cents(result)===null?'':result;
@@ -99,8 +99,8 @@ export function recognizedBatch(data){
   const lines=data.lines.map((row,i)=>importLine({...row,currency:row.currency||data.currency},row.reference||String(i+1)));
   const result={...totalsFromLines(lines),lines};
   const header=importLine({listed:data.quantity,lineTotal:data.total,currency:data.currency},'');
-  if(header.listed!=='')result.quantity=header.listed;
-  if(data.total)result.total=header.sourceTotal;
+  if(header.listed!==''&&header.listed>0)result.quantity=header.listed;
+  if(text(data.total))result.total=header.sourceTotal;
   return result;
 }
 const quantityTitles=new Set(['电脑总数','设备总数','总数','合计台数','总台数','总数量','电脑数量','批次总数','totalquantity','totalqty','totalunits','computercount','totalcomputers']);

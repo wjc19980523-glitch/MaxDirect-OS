@@ -21,7 +21,7 @@ export function overdueTasks(records,calendar,settings,now){
   const threshold=Number(settings.minutes)*60000;
   if(!Number.isFinite(threshold)||threshold<=0)return [];
   return records.filter(r=>r.status==='active'&&!r.end&&['current','awaitingResult'].includes(r.timingState)).flatMap(record=>{
-    const start=Date.parse(record.activeStart);
+    const start=Date.parse(record.timingState==='current'&&record.adjustedEnd&&record.timingStart?record.timingStart:record.activeStart);
     if(!Number.isFinite(start)||start>now)return [];
     // Unlike legacy payroll totals, reminders never count time before the first
     // saved schedule: those historical working hours cannot be inferred.

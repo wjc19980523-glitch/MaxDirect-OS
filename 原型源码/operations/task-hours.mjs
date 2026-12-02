@@ -41,6 +41,7 @@ export function taskRecords(units){
       const corrections=edits.get(records[i].id);if(!corrections)continue;
       const latest=corrections.findLast(c=>c.kind!=='linkedStart');
       Object.assign(records[i],{corrections,adjustedEnd:latest?.mode==='set'?latest.end:null,
+        adjustedStart:latest?.mode==='set'?(latest.timingStart||latest.timingSpans?.[0]?.start||null):null,
         linkNext:latest?.mode==='set'&&latest.scope==='next',
         linkPredecessors:[...new Set((latest?.timingSpans||[]).map(p=>p.afterTaskId).filter(Boolean))],
         correctionRevision:corrections.at(-1).id});

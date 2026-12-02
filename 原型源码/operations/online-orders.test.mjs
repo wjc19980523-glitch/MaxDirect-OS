@@ -92,3 +92,26 @@ test('a later export can add a new stable order line but cannot double-post or s
   assert.equal(from([['001','L2','AU-1002','2','109','paid']])[0].reason,'changed');
   assert.equal(from([['001','L2','AU-1002','1','109','refunded']])[0].reason,'changed');
 });
+
+test('placeholders, negated refund wording, suffix AUD, line discounts and multi-line backfills without line IDs work accurately',()=>{
+  const parsed=parseOrders([
+    ['Order number','Asset ID','Quantity','Unit price','Line total','Lineitem discount','Currency','Payment status','Cancelled at','Refund amount'],
+    ['ORD-1','AU-1001','1','500.00 AUD','','','AUD','paid','N/A','-'],
+    ['ORD-2','AU-1002','1','500.00','','','AUD','paid · no refund','','0.00 AUD'],
+    ['ORD-3','AU-1003','1','','500.00','50.00','AUD','paid','',''],
+    ['ORD-4','AU-1004','1','500.00','','-50.00','AUD','paid','','']
+  ]);
+  assert.deepEqual(parsed.map(r=>[r.statusType,r.price]),[['sold','500.00'],['sold','500.00'],['sold','450.00'],['sold','450.00']]);
+  const s={zone:'Australia/Sydney',units:[
+    {...unit(1),brand:'Dell',model:'5420'},
+    {...unit(2),brand:'Lenovo',model:'T14'}
+  ]};
+  const head=['Order number','Model','Quantity','Unit price','Payment status'];
+  const l1=['ORD-100','5420','1','200.00','paid'],l2=['ORD-100','T14','1','300.00','paid'];
+  const first=prepareOrders(s,parseOrders([head,l1]));
+  postOrders(s,'manager',orderPlan(s,first,false).entries,'p1.csv',at);
+  const second=prepareOrders(s,parseOrders([head,l1,l2]));
+  assert.deepEqual(second.map(r=>r.reason),['posted',null]);
+  postOrders(s,'manager',orderPlan(s,second,false).entries,'p2.csv',at);
+  assert.equal(revenueReport(s.units).rows.length,2);
+});

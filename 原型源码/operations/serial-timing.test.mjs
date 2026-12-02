@@ -109,3 +109,14 @@ test('serial allocations conserve effective employee time across varied claims a
     assert.ok(Math.abs(actual-expected)<0.001,`trial ${attempt}: ${actual} vs ${expected}`);
   }
 });
+
+test('submitting a later claim does not shrink an active single-task correction or reset its overdue reminder',()=>{
+  const s=state([unit(1,'2026-11-30T09:00'),unit(2,'2026-11-30T09:10')]);
+  saveTaskCorrection(s,'manager',correction(s,1,'2026-11-30T09:30'),iso('2026-11-30T10:00'));
+  s.units[1].history.push({kind:'complete',by:'zhou',from:'clean',at:iso('2026-11-30T10:30'),result:'cleaned'});
+  s.units[1].owner='';s.units[1].stage='ready';
+  const records=taskRecords(s.units),at=iso('2026-11-30T10:35');
+  assert.deepEqual(records.map(r=>minutes(r,s,at)),[30,60]);
+  const due=overdueTasks(records,s.workCalendar,{enabled:true,minutes:60},ms('2026-11-30T10:35'));
+  assert.equal(due.length,1);assert.equal(due[0].n,1);assert.equal(due[0].waitingMs,95*60000);
+});

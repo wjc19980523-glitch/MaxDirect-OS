@@ -23,11 +23,12 @@ async function setup(){
   const db=await connect(true,{clean:true}),state=ref(await db.read('live')),messages=[];
   const chat=useChatReceipt({state,boss:ref(true),busy:ref(false),connected:ref(true),recognition:ref('ready'),provider:ref('openai'),
     questionPending:()=>false,t:zh=>zh,scroll(){},message:(role,text,id)=>messages.push({role,text,id}),
+    saleMessage:(role,text)=>messages.push({role,text,sale:true}),
     async post(doc,source){
       state.value=await db.update('live',s=>postAssistantIntake(s,'manager',doc,new Date().toISOString()),{id:doc.id,source});
       return state.value.receipts.find(r=>r.id===doc.id);
     }});
-  return {chat,db,messages};
+  return {chat,db,state,messages};
 }
 
 test('chat posts a corrected preview once and stores its source with the receipt',async t=>{
@@ -87,4 +88,35 @@ test('a photo of outgoing stock takes the order path and ambiguous photos wait f
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(chat.phase.value,'orders');
   assert.equal((await db.read('live')).receipts.length,0);
+});
+
+test('order chat commands handle punctuation, stale hints clear cleanly, and ready options stay in sync with stock updates',async t=>{
+  const {chat,state}=await setup();
+  state.value={...state.value,revision:1,units:[
+    {n:1,revision:0,stage:'ready',wh:'stock',brand:'Dell',model:'5420',serial:'SN1',spec:{},unitPrice:'100.00',history:[]}
+  ]};
+  const orderCsv=new File(['Order number,Model,Quantity,Unit price,Payment status\nORD-1,5420,1,200.00,paid'],'orders.csv');
+  await chat.acceptFile(orderCsv);
+  assert.equal(chat.phase.value,'orders');
+  assert.deepEqual(chat.orders.value[0].selected,[1]);
+  // Another tab sells AU-1001 and adds AU-1002 to ready stock.
+  state.value={...state.value,revision:2,units:[
+    {n:1,revision:1,stage:'sold',wh:'',brand:'Dell',model:'5420',serial:'SN1',spec:{},unitPrice:'100.00',sale:{priceCents:20000,costCents:10000},history:[]},
+    {n:2,revision:0,stage:'ready',wh:'stock',brand:'Dell',model:'5420',serial:'SN2',spec:{},unitPrice:'100.00',history:[]}
+  ]};
+  await new Promise(resolve=>setImmediate(resolve));
+  const opts=chat.optionsFor(chat.orders.value[0]);
+  assert.ok(opts.some(o=>o.value===2&&!o.disable));
+  assert.ok(opts.some(o=>o.value===1&&o.disable&&o.label.includes('AU-1001')));
+  // Polite confirmation with error stays in orders mode; cancel with period cancels cleanly.
+  assert.equal(chat.handleText('请确认'),true);
+  assert.equal(chat.phase.value,'orders');
+  assert.equal(chat.handleText('取消。'),true);
+  assert.equal(chat.phase.value,'idle');
+  // Clearing stale requestedKind prevents forcing an ambiguous table into orders mode.
+  assert.equal(chat.handleText('导入网店订单'),true);
+  chat.clearHint();
+  const ambiguous=new File(['型号,数量,单价\nT14,2,200'],'ambiguous.csv');
+  await chat.acceptFile(ambiguous);
+  assert.equal(chat.phase.value,'kind');
 });

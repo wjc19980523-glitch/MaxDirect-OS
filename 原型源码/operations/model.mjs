@@ -175,9 +175,17 @@ export function workUnit(s,actor,stage,entry){
 }
 export function claim(s,actor,stage,entries,now){
   check(entries.length,'请选择设备','Select a device');
-  for(const e of entries){const u=workUnit(s,actor,stage,e);
-    check(!u.owner,'设备已被领取','Already claimed');u.owner=actor;u.revision++;
-    u.history.push({at:now,by:actor,kind:'claim',from:stage,wh:u.wh});}
+  const seen=new Set();
+  const targets=entries.map(e=>{
+    check(!seen.has(e.n),'所选设备重复','Duplicate device selected');seen.add(e.n);
+    const u=workUnit(s,actor,stage,e);
+    check(!u.owner,'设备已被领取','Already claimed');
+    return u;
+  });
+  for(const u of targets){
+    u.owner=actor;u.revision++;
+    u.history.push({at:now,by:actor,kind:'claim',from:stage,wh:u.wh});
+  }
 }
 export function formFor(u,stage){
   return {n:u.n,revision:u.revision,result:Object.keys(moves[stage])[0],type:u.type||'',brand:u.brand||'',model:u.model||'',serial:u.serial||'',spec:{...u.spec},prep:{...u.prep},
@@ -185,20 +193,27 @@ export function formFor(u,stage){
 }
 export function complete(s,actor,stage,entries,now){
   check(entries.length,'请选择设备','Select a device');
+  const seen=new Set(),plans=[],pendingSerials=new Map();
   for(const e of entries){
+    check(!seen.has(e.n),'所选设备重复','Duplicate device selected');seen.add(e.n);
     const u=workUnit(s,actor,stage,e);
     check(u.owner===actor,'请先由当前员工领取设备','Claim the device with the current identity first');
     const to=moves[stage]?.[e.result];check(to,'请选择处理结果','Choose an outcome');
     const note=(e.note||'').trim(),spec={...u.spec},before={...u.spec},beforePrep={...u.prep},beforeSerial=u.serial;
-    if(['inspect','refine','repair'].includes(stage))for(const k of Object.keys(specs)){if((e.type||u.type)==='desktop'&&['screen','battery'].includes(k))continue;spec[k]=String(e.spec?.[k]||'').trim();}
+    let nextType=u.type,nextBrand=u.brand,nextModel=u.model,nextSerial=u.serial;
     if(stage==='inspect'){
-      const brand=String(e.brand??u.brand??'').trim(),model=String(e.model??u.model??'').trim(),type=e.type??u.type;
-      if(e.result==='pass')check(types[type]&&brand&&model,'初检合格前请补齐类型、品牌和型号','Enter type, brand and model before passing');
-      const serial=String(e.serial||'').trim();
-      check(!serial||!s.units.some(x=>x.n!==u.n&&x.brand.toLowerCase()===brand.toLowerCase()&&x.serial.toLowerCase()===serial.toLowerCase()),'原厂序列号重复','Duplicate serial number');
-      Object.assign(u,{type,brand,model,serial});
-      if(e.result==='pass')check(spec.cpu&&spec.ram&&spec.disk,'初检合格前请补齐 CPU、内存和存储','Enter CPU, memory and storage before passing');
+      nextBrand=String(e.brand??u.brand??'').trim();nextModel=String(e.model??u.model??'').trim();nextType=e.type??u.type;
+      if(e.result==='pass')check(types[nextType]&&nextBrand&&nextModel,'初检合格前请补齐类型、品牌和型号','Enter type, brand and model before passing');
+      nextSerial=String(e.serial||'').trim();
     }
+    if(['inspect','refine','repair'].includes(stage)){
+      const resolvedType=stage==='inspect'?nextType:u.type;
+      for(const k of Object.keys(specs)){
+        if(resolvedType==='desktop'&&['screen','battery'].includes(k))spec[k]='';
+        else spec[k]=String(e.spec?.[k]||'').trim();
+      }
+    }
+    if(stage==='inspect'&&e.result==='pass')check(spec.cpu&&spec.ram&&spec.disk,'初检合格前请补齐 CPU、内存和存储','Enter CPU, memory and storage before passing');
     const faultIds=[...new Set(e.faults||[])];
     if(['fail','functional'].includes(e.result)){
       check(faultIds.length&&faultIds.every(k=>faults[k]),'请至少选择一个故障现象','Select at least one fault');
@@ -206,14 +221,32 @@ export function complete(s,actor,stage,entries,now){
     }
     if(['repair','refine'].includes(stage)||['finishIssue','resume'].includes(e.result))check(note,'请填写处理项目或原因','Enter the work performed or reason');
     if(e.result==='finishIssue')check(u.history.some(h=>h.result==='refined'),'该设备尚无精修记录','No previous premium refurbishment');
+    let nextPrep={...u.prep};
     if(['inspect','recheck'].includes(stage)&&e.prep){
       check(wipes[e.prep?.wipe]&&systems[e.prep?.system],'请选择当前盘处理结果','Select the current drive status');
-      u.prep={...u.prep,wipe:e.prep.wipe,system:e.prep.system};
+      nextPrep={...nextPrep,wipe:e.prep.wipe,system:e.prep.system};
     }
     if(['repair','refine'].includes(stage)&&e.replaced){
-      check(spec.disk,'换盘后请填写当前存储配置','Enter the new drive specification');u.prep=emptyPrep(u.prep.drive+1);
+      check(spec.disk,'换盘后请填写当前存储配置','Enter the new drive specification');nextPrep=emptyPrep(nextPrep.drive+1);
     }
     if(to!=='scrap')check(s.warehouses.some(w=>w.id===s.routes[to]),'请先在仓库管理设置接收工序用仓','Assign a warehouse to the destination stage first');
+    if(stage==='inspect'&&nextSerial){
+      const key=(nextBrand+'|'+nextSerial).toLowerCase();
+      check(!pendingSerials.has(key),'原厂序列号重复','Duplicate serial number');
+      pendingSerials.set(key,u.n);
+    }
+    plans.push({u,e,to,note,spec,before,beforePrep,beforeSerial,nextType,nextBrand,nextModel,nextSerial,nextPrep,faultIds});
+  }
+  if(stage==='inspect'){
+    const updated=new Set(plans.map(p=>p.u.n));
+    for(const {u,nextBrand,nextSerial} of plans){
+      if(!nextSerial)continue;
+      check(!s.units.some(x=>!updated.has(x.n)&&x.brand.toLowerCase()===nextBrand.toLowerCase()&&x.serial.toLowerCase()===nextSerial.toLowerCase()),'原厂序列号重复','Duplicate serial number');
+    }
+  }
+  for(const {u,e,to,note,spec,before,beforePrep,beforeSerial,nextType,nextBrand,nextModel,nextSerial,nextPrep,faultIds} of plans){
+    if(stage==='inspect')Object.assign(u,{type:nextType,brand:nextBrand,model:nextModel,serial:nextSerial});
+    u.prep=nextPrep;
     const rework=u.history.some(h=>h.kind==='complete'&&h.from===stage);
     u.spec=spec;u.revision++;u.owner='';
     u.stage=to;u.wh=to==='scrap'?'':s.routes[to];
