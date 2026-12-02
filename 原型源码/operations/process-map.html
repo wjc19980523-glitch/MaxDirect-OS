@@ -1,0 +1,84 @@
+<section v-if="page==='process'&&boss" class="process-report" data-report="process" :aria-label="t('全流程可视化','Operations flow')">
+  <div class="process-board">
+    <header class="process-header">
+      <div><h2>{{t('整备与销售流程','Refurbishment and sales flow')}}</h2><p>{{t('点击工序或仓库，查看人员、批次和设备明细。','Select a station or warehouse for staff, batches and device details.')}}</p></div>
+      <q-select v-model="flow.batch" dense outlined emit-value map-options data-field="process-batch" :options="flow.batchOptions" :label="t('采购批次','Purchase batch')"/>
+    </header>
+    <dl class="process-totals">
+      <div><dt><i class="process-dot work"></i>{{t('整备中','In refurbishment')}}</dt><dd>{{flow.snapshot.wip}}<small>{{t('台','units')}}</small></dd></div>
+      <div><dt><i class="process-dot claimed"></i>{{t('已领取','Claimed')}}</dt><dd>{{flow.snapshot.claimed}}<small>{{t('台','units')}} · {{flow.snapshot.workers}} {{t('人经手','handlers')}}</small></dd></div>
+      <div><dt><i class="process-dot waiting"></i>{{t('待领取','Unclaimed')}}</dt><dd>{{flow.snapshot.waiting}}<small>{{t('台','units')}}<template v-if="flow.snapshot.review"> · {{t('另待老板处理','Owner review')}} {{flow.snapshot.review}}</template></small></dd></div>
+      <div><dt><i class="process-dot stock"></i>{{t('待售库存','Ready stock')}}</dt><dd>{{flow.snapshot.ready}}<small>{{t('台','units')}}</small></dd></div>
+    </dl>
+    <div class="process-map-scroll"><div class="process-map" role="group" :aria-label="t('工序流转图','Station flow diagram')">
+      <svg class="process-links" viewBox="0 0 1000 486" preserveAspectRatio="none" aria-hidden="true">
+        <defs><marker v-for="mark in ['normal','return','focus']" :key="mark" :id="'flow-arrow-'+mark" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 10 5 0 10Z" :fill="{normal:'#8195a7',return:'#a97751',focus:'#126765'}[mark]"/></marker></defs>
+        <path v-for="edge in flow.edges" :key="edge.key" :data-flow-edge="edge.key" :d="edge.path" :class="{'is-return':edge.back,'is-focus':flow.detailOpen&&!flow.warehouse&&edge.from===flow.node.key}"
+          :marker-end="'url(#flow-arrow-'+(flow.detailOpen&&!flow.warehouse&&edge.from===flow.node.key?'focus':edge.back?'return':'normal')+')'"/>
+      </svg>
+      <button v-for="n in flow.nodes" :key="n.key" type="button" class="process-node" :class="['tone-'+n.tone,{'is-selected':flow.detailOpen&&flow.highlight(n),'is-working':n.crew[0]?.status==='current'}]" :style="n.style"
+        :data-flow-node="n.key" aria-haspopup="dialog" @click="flow.selectNode(n.key,$event.currentTarget)">
+        <span class="process-node-head"><span class="process-node-icon"><q-icon :name="n.icon" size="16px"/></span><strong>{{flow.caption(n.key)}}</strong><b class="process-node-value">{{n.key==='receive'?flow.snapshot.pending.length:n.rows.length}}<small>{{n.key==='receive'?t('批',' lots'):t('台',' units')}}</small></b></span>
+        <span v-if="n.work" class="process-crew">
+          <span v-for="g in n.crew" :key="g.status" :class="['process-crew-row','crew-'+g.status]" :data-flow-crew="g.status">
+            <span class="process-crew-label"><q-icon :name="g.status==='current'?'groups':'schedule'" size="15px"/> {{flow.crewLabel(g.status)}}</span>
+            <span class="process-names"><strong v-for="id in g.people" :key="id">{{person(id)}}</strong></span>
+          </span>
+          <span v-if="!n.crew.length" class="process-crew-idle"><q-icon name="person_outline" size="16px"/> {{flow.idleLabel(n)}}</span>
+        </span>
+        <span class="process-node-location" :title="flow.location(n)"><q-icon :name="n.physical||n.key==='receive'?'warehouse':n.icon" size="14px"/>
+          <span><span v-if="n.physical&&!n.rows.length&&s.routes[n.key]" class="process-assigned">{{t('工位仓 · ','Assigned · ')}}</span>{{flow.location(n)}}</span></span>
+        <span v-if="n.key==='receive'" class="process-node-tail"><span>{{t('待确认收货','Pending receipt')}}</span><small>{{flow.snapshot.pending[0]?.batch||t('暂无待收货批次','No pending receipts')}}</small></span>
+        <span v-else-if="n.work&&n.rows.length" class="process-node-tail"><span>{{t('已领','Claimed')}} {{n.claimed}} · {{n.tone==='decision'?t('待处理','Pending'):t('待领','Open')}} {{n.waiting}}</span>
+          <small :title="flow.batchName(n.groups[0].receipt,n.groups[0].id)">{{flow.batchName(n.groups[0].receipt,n.groups[0].id)}}<em v-if="n.batchCount>1"> +{{n.batchCount-1}}</em></small></span>
+        <span v-else-if="!n.work" class="process-node-tail"><span>{{n.groups.length}} {{t('个批次','batches')}}</span><small>{{n.groups[0]?flow.batchName(n.groups[0].receipt,n.groups[0].id):t('暂无设备','No devices')}}</small></span>
+      </button>
+    </div></div>
+    <div class="process-map-key"><span class="process-pan-hint"><q-icon name="swipe" size="16px"/>{{t('左右滑动查看流程','Swipe to see all stations')}}</span><span><i></i>{{t('工序去向','Process route')}}</span><span><i class="back"></i>{{t('退回或返工','Return or rework')}}</span></div>
+    <div class="process-warehouses"><h3><q-icon name="warehouse" size="19px"/> {{t('仓库分布','Stock by warehouse')}}</h3>
+      <div class="process-chip-list"><button v-for="w in flow.warehouseList" :key="w.id" type="button" :data-flow-warehouse="w.id" aria-haspopup="dialog" @click="flow.selectWarehouse(w.id,$event.currentTarget)">{{flow.warehouseName(w.id)}} <b>{{w.rows.length}}</b></button>
+      <span v-if="!flow.warehouseList.length" class="process-muted">{{t('尚无仓库','No warehouses yet')}}</span></div>
+    </div>
+  </div>
+  <q-dialog v-model="flow.detailOpen" no-refocus aria-labelledby="process-detail-title" @hide="flow.restoreTrigger">
+  <q-card class="process-detail" data-flow-detail>
+    <header class="process-detail-head"><div>
+      <h3 id="process-detail-title"><q-icon :name="flow.warehouse?'warehouse':flow.node.icon" size="22px"/> {{flow.warehouse?flow.warehouseName(flow.warehouse.id):flow.caption(flow.node.key)}} · {{flow.warehouse?t('库存明细','Stock details'):t('工作详情','Work details')}}</h3>
+      <p v-if="flow.warehouse">{{flow.warehouse.warehouse?.location||t('仓内设备','Warehouse inventory')}} · {{flow.rows.length}} {{t('台','devices')}}</p>
+      <p v-else-if="flow.isReceipt">{{t('待确认','Pending')}} {{flow.snapshot.pending.length}} {{t('批','batches')}} · {{t('已入库','Received')}} {{flow.snapshot.receipts.length-flow.snapshot.pending.length}} {{t('批','batches')}}</p>
+      <p v-else><template v-if="flow.node.physical">{{t('工位配置仓','Assigned warehouse')}} · {{s.routes[flow.node.key]?flow.warehouseName(s.routes[flow.node.key]):t('未设置','Unassigned')}} · </template>{{flow.node.rows.length}} {{t('台设备','devices')}}</p>
+    </div>
+      <q-btn flat round dense icon="close" data-flow-close :aria-label="t('关闭','Close')" @click="flow.detailOpen=false"/>
+    </header>
+    <div class="process-dialog-body" :key="flow.warehouse?.id??flow.node.key">
+    <div v-if="!flow.warehouse&&flow.node.work" class="process-dialog-crew">
+      <div v-for="g in flow.node.crew" :key="g.status" :class="['process-crew-row','crew-'+g.status]">
+        <span class="process-crew-label"><q-icon :name="g.status==='current'?'groups':'schedule'" size="16px"/> {{flow.crewLabel(g.status)}}</span>
+        <strong>{{flow.crewNames(g)}}</strong>
+      </div>
+      <span v-if="!flow.node.crew.length" class="process-crew-idle"><q-icon name="person_outline" size="16px"/> {{flow.idleLabel(flow.node)}}</span>
+    </div>
+    <div v-if="!flow.warehouse&&flow.node.work&&flow.node.groups.length" class="process-groups">
+      <span>{{t('经手人 / 批次','Handler / batch')}}</span><div class="process-chip-list"><button v-for="g in flow.node.groups" :key="g.key" type="button" :aria-pressed="flow.groupKey===g.key" @click="flow.selectGroup(g.key)">{{flow.groupName(g)}} <b>{{g.count}}</b></button></div>
+    </div>
+    <div v-if="flow.visible.length" class="process-table-wrap">
+      <table v-if="flow.isReceipt" class="process-table"><thead><tr><th>{{t('采购批次','Purchase batch')}}</th><th>{{t('卖家','Seller')}}</th><th>{{t('收货仓库','Receiving warehouse')}}</th><th>{{t('状态','Status')}}</th></tr></thead><tbody>
+        <tr v-for="r in flow.visible" :key="r.id"><td><button v-if="r.posted" type="button" @click="openBatchProgress(r.id)">{{r.batch||r.id}}</button><span v-else>{{r.batch||r.id}}</span></td><td>{{r.seller||'—'}}</td><td>{{flow.warehouseName(r.wh)}}</td><td>{{r.posted?t('已入库','Received'):t('待确认收货','Pending receipt')}}</td></tr>
+      </tbody></table>
+      <table v-else class="process-table process-devices"><thead><tr><th>{{t('设备 / 型号','Device / model')}}</th><th>{{t('采购批次','Purchase batch')}}</th><th>{{t('所在仓库','Location')}}</th><th>{{t('经手人','Handler')}}</th><th>{{t('当前状态','Current status')}}</th></tr></thead><tbody>
+        <tr v-for="r in flow.visible" :key="r.unit.n" :data-flow-device="r.unit.n">
+          <td><button type="button" @click="trace(r.unit.n)">{{M.code(r.unit.n)}}</button><small>{{[r.unit.brand,r.unit.model].filter(Boolean).join(' ')}}</small></td>
+          <td :data-label="t('批次','Batch')"><button v-if="r.receipt?.posted" type="button" @click="openBatchProgress(r.receipt.id)">{{flow.batchName(r.receipt,r.unit.receipt)}}</button><span v-else>{{flow.batchName(r.receipt,r.unit.receipt)}}</span></td>
+          <td :data-label="t('仓库','Location')">{{['sold','scrap'].includes(r.unit.stage)?t('已离库','Out of stock'):flow.warehouseName(r.unit.wh)}}</td>
+          <td :data-label="t('经手人','Handler')">{{r.owner?person(r.owner):['unclaimed','review'].includes(r.status)?flow.statusName(r.status):'—'}}</td>
+          <td><small v-if="flow.warehouse&&M.workStages.includes(r.unit.stage)">{{stage(r.unit.stage)}}</small><span :class="['process-state','state-'+r.status]">{{flow.statusName(r.status)}}</span></td>
+        </tr>
+      </tbody></table>
+    </div>
+    <p v-else class="process-empty">{{flow.isReceipt?t('当前范围内暂无收货单。','No receipts in this selection.'):t('当前范围内暂无设备。','No devices in this selection.')}}</p>
+    <q-pagination v-if="flow.pageCount>1" v-model="flow.page" :max="flow.pageCount" :max-pages="5" direction-links class="q-ma-sm" :aria-label="t('明细页码','Detail page')"/>
+    <div v-if="!flow.warehouse&&flow.outgoing.length" class="process-routes"><span>{{t('可流向','Next stages')}}</span><button v-for="edge in flow.outgoing" :key="edge.key" type="button" @click="flow.selectNode(edge.to)">{{flow.edgeName(edge)}} → {{flow.caption(edge.to)}}</button></div>
+    </div>
+  </q-card>
+  </q-dialog>
+</section>

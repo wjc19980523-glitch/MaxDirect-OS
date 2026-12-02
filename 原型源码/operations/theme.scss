@@ -1,0 +1,76 @@
+// Factory OS 外壳全局样式
+// 视觉来源：GreaterWMS templates/src/css/app.sass（参考提交 b9ca8f7）——
+// .main-headers / .my-menu-link / .main-page 三个规则的 Vue 3 重写，
+// 未复制旧工程负 margin、固定高度等 hack。
+
+// Header 与激活菜单：灰蓝渐变 + 白色文字
+.fos-header {
+  background: linear-gradient(to right, #606c88, #3f4c6b);
+}
+
+.fos-menu-link {
+  color: #ffffff !important;
+  background: linear-gradient(to right, #606c88, #3f4c6b);
+}
+
+// 页面背景：浅灰白渐变
+.fos-page {
+  background: linear-gradient(to right, #ece9e6, #ffffff);
+}
+
+// 禁用导航项：与可用项明显区分，不可点击
+.fos-menu-disabled {
+  color: #9e9e9e;
+  cursor: default;
+
+  .q-item__section--avatar {
+    color: #bdbdbd;
+  }
+}
+
+// Header 系统标题可点击回工作台
+.fos-app-title {
+  cursor: pointer;
+  user-select: none;
+}
+
+// 登录按钮文字保持单行，不被压缩换行
+.fos-login-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+// ---------- 窄屏校准（与 Drawer breakpoint 500px 对齐）----------
+// 覆盖式 Drawer 与其背景遮罩默认从 viewport 顶部开始，会遮住 Header 并拦截点击，
+// 校准为从 Header（50px）下方开始；菜单按钮与登录按钮因此始终可见可操作，
+// Header 下方的遮罩保留点击关闭导航的行为。
+@media (max-width: 500px) {
+  .q-layout .q-drawer {
+    top: 50px !important;
+    height: calc(100% - 50px) !important;
+  }
+
+  .q-drawer__backdrop {
+    top: 50px !important;
+    height: calc(100% - 50px) !important;
+  }
+
+  // 窄屏标题缩短为「Factory OS」，为登录按钮留出单行空间
+  .fos-title-optional {
+    display: none;
+  }
+}
+
+/* Presentation only; every action is independently authorized by the API. */
+.access-action-hidden { display: none !important; }
+
+.fos-language-btn { flex-shrink: 0; margin-right: 8px; min-width: 62px; }
+.fos-app-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.fos-account-btn { max-width: 180px; flex-shrink: 0; }
+.fos-account-btn .q-btn__content { flex-wrap: nowrap; }
+.fos-account-btn .q-btn__content .block { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 500px) {
+  .fos-app-title { font-size: 15px; }
+  .fos-language-btn { margin-right: 2px; min-width: 56px; }
+  .fos-account-btn { max-width: 115px; }
+}

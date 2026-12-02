@@ -1,0 +1,33 @@
+<template v-if="page==='testData'&&boss">
+  <div class="row items-center q-gutter-sm q-mb-md"><q-icon name="settings" size="32px" color="primary"/><h1 class="text-h5 q-my-none">{{t('设置','Settings')}}</h1></div>
+  <q-card flat bordered style="max-width:800px" data-panel="test-data">
+    <q-card-section>
+      <h2 class="text-h6 q-ma-none">{{t('清除测试数据','Clear test data')}}</h2>
+      <p class="text-body2 text-grey-8 q-mt-xs q-mb-md">{{t('选择本机浏览器中需要清理的数据范围。','Choose which data to clear in this browser.')}}</p>
+      <q-btn-toggle v-model="cleanupMode" no-caps unelevated toggle-color="primary" color="grey-2" text-color="grey-9" :options="[{value:'batches',label:t('按批次清理','Selected batches')},{value:'workspace',label:t('重置整个工作区','Entire workspace')}]"/>
+    </q-card-section>
+    <q-separator/>
+    <q-card-section v-if="cleanupMode==='batches'">
+      <p class="text-body2 q-mb-sm">{{t('请勾选用于测试的采购批次。关联设备、工序、工时、销售记录及原始清单将一并删除。','Select the batches used for testing. Their devices, work history, timings, sales and source manifests will also be deleted.')}}</p>
+      <template v-if="cleanupRows.length">
+        <q-checkbox v-model="allCleanupSelected" :label="t('全选批次','Select all batches')"/>
+        <q-list separator bordered class="rounded-borders" style="max-height:340px;overflow:auto">
+          <q-item v-for="row in cleanupRows" :key="row.id" tag="label" class="items-center">
+            <q-item-section side><q-checkbox v-model="cleanupIds" :val="row.id" :aria-label="row.batch"/></q-item-section>
+            <q-item-section><q-item-label>{{row.batch}}</q-item-label><q-item-label caption>{{row.seller||t('未填写卖家','No seller recorded')}}</q-item-label></q-item-section>
+            <q-item-section side>{{row.posted?row.units+t(' 台',' devices'):t('草稿','Draft')}}</q-item-section>
+          </q-item>
+        </q-list>
+      </template>
+      <div v-else class="bg-grey-2 rounded-borders q-pa-md text-grey-8">{{t('当前没有可清理的采购批次。','There are no batches to clear.')}}</div>
+    </q-card-section>
+    <q-card-section v-else>
+      <p class="text-body2 q-mt-none">{{t('整轮测试结束后，可删除这个工作区的全部业务记录、员工账号和仓库，并恢复默认作息、提醒和设备编号。AI 服务商和 API Key 会保留。','After a test run, delete all business records, employee accounts and warehouses in this workspace. This also resets schedules, reminders and device numbering. Your AI provider and API keys are kept.')}}</p>
+      <div class="text-body2 text-weight-medium">{{s.receipts.length}} {{t('个批次','batches')}} · {{s.units.length}} {{t('台设备','devices')}} · {{s.employees.length}} {{t('个员工账号','employee accounts')}} · {{s.warehouses.length}} {{t('个仓库','warehouses')}}</div>
+    </q-card-section>
+    <q-separator/>
+    <q-card-actions align="right" class="q-pa-md">
+      <q-btn outline no-caps color="negative" icon="delete_sweep" data-act="review-cleanup" :disable="busy||!connected||(cleanupMode==='batches'&&!cleanupIds.length)" :label="t('核对清理范围','Review cleanup')" @click="reviewCleanup"/>
+    </q-card-actions>
+  </q-card>
+</template>

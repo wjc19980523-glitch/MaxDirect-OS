@@ -1,0 +1,45 @@
+<template v-if="chatReceipt.phase==='orders'">
+  <div class="text-body2" data-sale-summary aria-live="polite">
+    {{t('待售库存','Ready stock')}} <b>{{chatReceipt.plan.ready}}</b>
+    <span v-if="!chatReceipt.plan.errors.size"> → <b>{{chatReceipt.plan.ready-chatReceipt.plan.units}}</b></span>
+    · {{t('本次匹配','Matched')}} {{chatReceipt.plan.units}} {{t('台','devices')}}
+    · {{t('清单明细','File lines')}} {{chatReceipt.orders.length}}
+  </div>
+  <q-checkbox v-if="chatReceipt.orders.some(r=>r.verifyStatus&&!r.defer&&!r.omit)" v-model="chatReceipt.paidOnly" data-field="orders-paid-only"
+    :label="t('我已核实本次选中的无状态订单均已成交','I verified that the selected orders without a status are completed sales')"/>
+  <div v-for="r in chatReceipt.pageOrders" :key="r.row" class="order-import-line" :data-order-row="r.row">
+    <div class="row items-center justify-between">
+      <strong>{{r.order||t('订单号缺失','Missing order number')}}</strong>
+      <span class="text-caption text-grey-8">{{t('表格第 '+r.row+' 行','File row '+r.row)}}</span>
+    </div>
+    <p class="q-my-xs">{{[r.asset,r.serial,r.sku,r.brand,r.model].filter(Boolean).join(' · ')||t('商品未注明','Item unspecified')}}
+      · {{r.qty||'—'}} {{t('件','items')}} <span v-if="r.payment||r.status||r.fulfillment"> · {{[r.payment,r.status,r.fulfillment].filter(Boolean).join(' / ')}}</span></p>
+    <div v-if="r.reason" class="text-grey-8">{{chatReceipt.orderMessage(r.reason)}}</div>
+    <template v-else>
+      <div class="row q-gutter-x-sm">
+        <q-checkbox dense :model-value="!!r.defer" @update:model-value="v=>chatReceipt.deferOrder(r,v)" :label="t('本次跳过整笔订单','Skip entire order for now')"/>
+        <q-checkbox v-if="!r.defer" dense v-model="r.omit" :label="t('此行是非电脑商品','This line is a non-computer item')"/>
+      </div>
+      <template v-if="!r.defer&&!r.omit">
+        <div class="fos-assistant-fields q-mt-sm">
+          <q-select v-model="r.selected" dense outlined multiple emit-value map-options use-chips :options="chatReceipt.optionsFor(r)" :data-order-devices="r.row" :label="t('对应待售设备','Matched ready devices')">
+            <template #no-option><q-item><q-item-section>{{t('没有符合条件的待售设备','No matching ready devices')}}</q-item-section></q-item></template>
+          </q-select>
+          <q-input v-model.trim="r.price" dense outlined inputmode="decimal" :data-order-price="r.row" :label="t('每台成交价（AUD）','Unit sale price (AUD)')"/>
+          <q-input v-for="n in r.selected.filter(n=>chatReceipt.stockLabels.get(n)?.needsCost)" :key="n" v-model.trim="chatReceipt.costs[n]" dense outlined inputmode="decimal" :label="M.code(n)+' · '+t('收购价（AUD）','Purchase cost (AUD)')"/>
+        </div>
+        <div v-if="r.sourcePrice||r.total" class="text-caption text-grey-8">{{t('原单','Source')}} · <span v-if="r.sourcePrice">{{t('单价','Unit price')}} {{r.sourcePrice}} </span><span v-if="r.total">{{t('小计','Line total')}} {{r.total}} </span><span v-if="r.discount">{{t('折扣','Discount')}} {{r.discount}} </span>{{r.currency||''}}</div>
+        <div v-if="r.otherCurrency" class="text-caption text-orange-10">{{t('原单含外币，请核实每台的澳元成交价。','Check the AUD unit price against the foreign-currency order.')}}</div>
+        <div v-if="!r.qty" class="text-caption text-negative">{{t('数量缺失或无效，请更正原表后重导。','Quantity missing or invalid. Correct the source and import again.')}}</div>
+        <div v-if="chatReceipt.plan.errors.has(r.row)" class="text-caption text-orange-10">{{chatReceipt.orderMessage(chatReceipt.plan.errors.get(r.row))}}</div>
+      </template>
+    </template>
+  </div>
+  <q-pagination v-if="chatReceipt.orders.length>10" v-model="chatReceipt.orderPage" :max="Math.ceil(chatReceipt.orders.length/10)" :max-pages="5" direction-links/>
+  <p v-if="chatReceipt.plan.errors.size" class="text-caption text-orange-10">{{t('还有 '+chatReceipt.plan.errors.size+' 行待核对。','Review '+chatReceipt.plan.errors.size+' outstanding lines.')}}</p>
+  <div class="fos-assistant-actions">
+    <q-btn flat no-caps :label="t('取消','Cancel')" @click="chatReceipt.cancel()"/>
+    <q-btn unelevated no-caps color="primary" icon="outbox" data-act="assistant-confirm-orders"
+      :disable="busy||!chatReceipt.plan.units||chatReceipt.plan.errors.size>0" :label="t('确认线上出库','Confirm online sales')" @click="chatReceipt.confirmOrders()"/>
+  </div>
+</template>

@@ -1,0 +1,26 @@
+<template v-if="page==='batches'&&boss">
+  <div class="row items-center q-gutter-sm q-mb-md">
+    <q-select v-model="batchStatus" :options="batchStatusOptions" emit-value map-options dense outlined data-field="batch-status" :label="t('处理状态','Processing status')" style="min-width:190px"/>
+    <q-input v-model="query" dense outlined rounded clearable data-field="batch-search" :placeholder="t('批次号 / 卖家','Batch / seller')" @clear="query=''"><template #append><q-icon name="search"/></template></q-input>
+    <q-space/><span v-if="which==='demo'" class="text-caption text-grey-7">{{t('示例数据','Demo data')}}</span>
+    <q-btn flat no-caps icon="refresh" :loading="refreshing" :label="t('刷新','Refresh')" @click="refresh"/>
+  </div>
+  <div class="bi-metrics q-mb-md" data-report="batch-overview">
+    <q-card flat bordered><q-card-section class="bi-metric-value"><span>{{t('进货批次','Received batches')}}</span><b data-batch-metric="batches">{{batchRows.length}}</b></q-card-section></q-card>
+    <q-card flat bordered><q-card-section class="bi-metric-value"><span>{{t('入库设备','Received devices')}}</span><b data-batch-metric="total">{{batchTotals.total}}</b></q-card-section></q-card>
+    <q-card flat bordered><q-card-section class="bi-metric-value"><span>{{t('整备中','In progress')}}</span><b data-batch-metric="wip">{{batchTotals.wip}}</b></q-card-section></q-card>
+    <q-card flat bordered><q-card-section class="bi-metric-value"><span>{{t('已处理设备','Processed devices')}}</span><b data-batch-metric="settled">{{batchTotals.settled}}</b></q-card-section></q-card>
+  </div>
+  <div class="text-caption text-grey-7">{{t('按当前筛选的已入库批次汇总。处理进度 =（待售 + 已售 + 已报废）÷ 入库设备数，报废单独列出。','Totals cover the filtered received batches. Progress = (ready + sold + scrapped) / received devices; scrap is shown separately.')}}</div>
+  <div class="bi-legend"><span v-for="(color,key) in batchGroupColors" :key="key"><i class="bi-dot" :style="{'--mark':color}"></i>{{batchGroupNames[key]}}</span></div>
+  <q-table flat bordered data-table="batch-progress" :rows="batchRows" :columns="batchColumns" row-key="id" :rows-per-page-options="[10,25,50]" :no-data-label="t('暂无符合条件的已入库批次','No matching received batches')" class="fos-warehouses-table">
+    <template #body-cell-batch="p"><q-td :props="p"><q-btn flat dense no-caps color="primary" :label="p.row.receipt.batch" :data-batch-detail="p.row.id" @click="openBatchProgress(p.row.id)"/><div class="text-caption text-grey-7">{{p.row.receipt.seller||'—'}}</div><div class="text-caption text-grey-7">{{t('收货','Received')}} · {{p.row.receipt.date}}</div></q-td></template>
+    <template #body-cell-progress="p"><q-td :props="p"><div class="bi-batch-progress">
+      <div class="row items-center justify-between q-mb-xs"><span>{{batchStatusLabel(p.row)}}</span><b>{{batchPercent(p.row)}}</b></div>
+      <div class="bi-batch-track" role="progressbar" :aria-label="t('批次处理进度','Batch processing progress')" :aria-valuenow="p.row.settled" :aria-valuemax="p.row.total||1" aria-valuemin="0">
+        <i v-for="k in ['ready','sold','scrap','wip']" :key="k" :style="{width:(p.row.total?p.row.counts[k]/p.row.total*100:0)+'%',background:batchGroupColors[k]}"></i>
+      </div><div class="text-caption text-grey-7 q-mt-xs">{{p.row.settled}} / {{p.row.total}} {{t('台已处理','devices processed')}}</div>
+    </div></q-td></template>
+    <template #body-cell-actions="p"><q-td :props="p"><q-btn flat dense no-caps color="primary" icon="devices" :label="t('查看设备','View devices')" :data-batch-open="p.row.id" @click="openBatchProgress(p.row.id)"/></q-td></template>
+  </q-table>
+</template>

@@ -1,0 +1,228 @@
+<q-dialog no-route-dismiss :model-value="!!modal" :persistent="isForm||busy||modal==='import'||modal==='employeeDelete'" @update:model-value="v=>{if(!v&&!busy)close()}">
+  <q-card v-if="modal" class="refurb-dialog" :style="{width:['batchProgress','taskReminders','assistantSource'].includes(modal)?'1120px':modal==='receipt'&&form.manifest?'1180px':['receipt','posted','workForm','sale','batchLabels','staffDetail','workCalendar','timeCorrection'].includes(modal)?'880px':'640px',maxWidth:'94vw'}" :aria-label="modalTitle">
+    <q-card-section class="row no-wrap items-center q-pb-sm"><div class="text-h6 col">{{modalTitle}}</div><q-btn icon="close" flat round dense :disable="busy" :aria-label="t('关闭','Close')" @click="dismissDialog"/></q-card-section>
+    <q-separator v-if="!isForm" class="q-mt-sm"/>
+    <q-form :key="modal" class="refurb-dialog-form" @submit.prevent="submitDialog">
+    <q-card-section class="refurb-dialog-body">
+      <div class="q-gutter-y-md">
+      <q-banner v-if="error" role="alert" class="bg-red-1 text-negative rounded-borders">{{error}}</q-banner>
+      <template v-if="modal==='clearTestData'&&boss">
+        <div class="text-body1">{{t('将永久删除','Permanently delete')}} {{form.batches.length}} {{t('个采购批次、','batches,')}} {{form.units}} {{t('台设备及其工序履历，含','devices with their work histories, including')}} {{form.sales}} {{t('条销售记录。','sales records.')}}</div>
+        <div v-if="form.batches.length" class="text-body2 text-grey-8" style="max-height:110px;overflow:auto;overflow-wrap:anywhere">{{form.batches.join(' · ')}}</div>
+        <template v-if="form.mode==='workspace'">
+          <div>{{t('同时清除','Also delete')}} {{form.employees}} {{t('个员工账号和','employee accounts and')}} {{form.warehouses}} {{t('个仓库，并重置工作区设置。','warehouses, and reset workspace settings.')}}</div>
+          <q-input outlined dense v-model="form.confirmation" autocomplete="off" :label="t('输入「清空」以确认','Type RESET to confirm')"/>
+        </template>
+        <div v-else class="text-body2">{{t('所选批次的原始清单也会删除。其他批次、员工账号和仓库设置会保留。','Source manifests for these batches will also be deleted. Other batches, accounts and warehouse settings are kept.')}}</div>
+      </template>
+      <template v-if="modal==='import'">
+        <div class="row q-col-gutter-md">
+          <q-input v-model="form.seller" class="col-12" dense outlined list="import-seller-options" :label="t('卖家（可在核对时补填）','Seller (can be entered during review)')"/>
+          <datalist id="import-seller-options"><option v-for="seller in s.sellers" :value="seller"></option></datalist>
+        </div>
+        <div class="row items-center q-gutter-sm">
+          <q-btn outline color="primary" icon="upload_file" :disable="manifest.importing" :label="t('选择清单文件','Choose manifest')" @click="$refs.manifestPicker.click()"/>
+          <input ref="manifestPicker" type="file" hidden data-field="manifest-file" accept=".xlsx,.xls,.csv,.pdf,.png,.jpg,.jpeg,.webp,.txt" @change="manifest.choose"/>
+          <q-btn v-if="which==='demo'" flat no-caps color="primary" data-act="example-manifest" :disable="manifest.importing" :label="t('试用示例清单','Try sample manifest')" @click="manifest.example"/>
+        </div>
+        <div class="text-caption text-grey-7">{{t('支持 Excel（XLSX / XLS）、CSV、PDF、JPG、PNG、WebP 和 TXT，每份最多 8 MB。','Excel (XLSX / XLS), CSV, PDF, JPG, PNG, WebP or TXT, up to 8 MB per file.')}}</div>
+        <div v-if="manifest.file" class="text-subtitle2">{{manifest.file.name}}</div>
+        <q-select v-if="manifest.sheets.length>1" v-model="manifest.sheet" data-field="manifest-sheet" dense outlined emit-value map-options :disable="manifest.importing" :options="manifest.sheets.map((s,i)=>({value:i,label:s.sheet}))" :label="t('选择工作表','Worksheet')"/>
+        <div v-if="manifest.extracted" class="text-body2">{{t('本地表头匹配（未经 AI 识别）','Local header match (not AI recognition)')}}<br/>{{t('电脑总数','Computers')}} · {{manifest.extracted.quantity||'—'}}　{{t('收购总金额（AUD）','Batch total (AUD)')}} · {{price(manifest.extracted.total)}}</div>
+        <q-banner dense :class="manifest.recognition==='ready'?'bg-blue-1':'bg-orange-1'" data-manifest-service>{{manifest.recognition==='ready'?t('点击 AI 识别后，会将所选文件或当前工作表发送给 '+aiProviderName+'。请核对识别结果后再确认入库。','AI recognition sends the selected file or worksheet to '+aiProviderName+'. Review the results before confirming receipt.'):manifest.recognition==='offline'?t('当前为离线页面，尚不能使用 AI。请通过已配置 API Key 的本机服务打开；也可使用本地表格匹配或手工填写。','This offline page cannot use AI. Open the configured local service, or use local table matching or manual entry.'):t('尚未配置 API Key，请到“设置 → API Key”中填写并保存。当前可使用本地表格匹配或手工填写。','Configure and save the selected provider key in Settings → API Key. Local table matching and manual entry remain available.')}}</q-banner>
+        <q-btn v-if="manifest.recognition==='unconfigured'" flat no-caps color="primary" icon="vpn_key" data-act="configure-manifest-api" :label="t('前往设置 API Key','Configure API key')" @click="go('apiKeys')"/>
+        <q-banner v-if="aiProvider==='openai'&&manifest.file?.name.toLowerCase().endsWith('.xls')" dense class="bg-orange-1" data-openai-xls-notice>{{t('OpenAI 对旧版 XLS 每张表最多处理前 1000 行。较长清单请先另存为 XLSX，再选择工作表导入，以免漏行。','OpenAI processes only the first 1,000 rows per sheet of legacy XLS files. Save longer manifests as XLSX and select the sheet before importing to avoid missing rows.')}}</q-banner>
+        <div v-if="manifest.importing" role="status"><q-linear-progress indeterminate color="primary"/><div class="text-caption text-grey-7 q-mt-xs">{{manifest.recognizing?t('AI 正在识别清单，完成后请核对台数和金额。','The AI provider is reading the manifest. Review quantity and amount when it finishes.'):t('正在读取文件…','Reading file…')}}</div></div>
+      </template>
+      <template v-if="modal==='assistantSource'||modal==='receipt'||(modal==='posted'&&form.manifest)">
+        <div :class="modal==='receipt'&&form.manifest?'manifest-review':''">
+          <details v-if="form.manifest" :open="modal==='receipt'||modal==='assistantSource'" class="manifest-source">
+            <summary>{{t('原始清单','Source manifest')}} · {{form.manifest.name}} <span v-if="form.manifest.sheet">/ {{form.manifest.sheet}}</span></summary>
+            <div v-if="manifest.original?.kind==='table'" class="manifest-grid" role="region" :aria-label="t('原表数据','Source worksheet')">
+              <table><tbody><tr v-for="(row,ri) in manifest.original.rows" :key="ri"><th scope="row">{{ri+1}}</th><td v-for="(value,ci) in row" :key="ci">{{value}}</td></tr></tbody></table>
+            </div>
+            <img v-else-if="manifest.original?.kind==='image'" :src="manifest.sourceUrl" :alt="form.manifest.name"/>
+            <template v-else-if="manifest.original?.kind==='pdf'"><object type="application/pdf" :data="manifest.sourceUrl" :aria-label="form.manifest.name"></object></template>
+            <a v-if="manifest.sourceUrl" :href="manifest.sourceUrl" :download="manifest.original?.kind==='file'?form.manifest.name:undefined" target="_blank" rel="noopener">{{manifest.original?.kind==='file'?t('下载原始清单','Download original manifest'):t('放大查看原单','Open full-size original')}}</a>
+          </details>
+          <div v-if="modal==='receipt'" class="manifest-fields">
+            <q-banner v-if="['gemini','openai'].includes(form.manifest?.provider)" dense class="bg-blue-1 q-mb-md">{{t('已由 AI 提取（'+(form.manifest.provider==='openai'?'OpenAI GPT':'Gemini')+'）。请对照原单核对电脑总数和澳元金额；空缺或不准确的信息可以直接修改。','Extracted by '+(form.manifest.provider==='openai'?'OpenAI GPT':'Gemini')+'. Check the computer count and AUD amount against the original; edit missing or incorrect values.')}}</q-banner>
+            <div class="row q-col-gutter-md">
+              <q-input v-model.number="form.quantity" data-field="batch-quantity" class="col-12 col-sm-6" type="number" min="1" step="1" dense outlined autofocus :label="t('电脑总数（台）','Computers received')"/>
+              <q-input v-model="form.total" data-field="batch-total" class="col-12 col-sm-6" type="number" min="0" step=".01" dense outlined :label="t('整批收购总金额（AUD）','Batch purchase total (AUD)')"/>
+            </div>
+            <div class="text-caption text-grey-7">{{t('确认后按总台数生成设备编号并送初检。销售核算按整批金额分摊收购成本。','Confirmation creates one inspection record per computer. Sales use the allocated batch cost.')}}</div>
+            <details class="q-mt-md"><summary>{{t('批次资料','Receipt details')}} · {{form.batch}}</summary>
+              <div class="row q-col-gutter-md q-mt-xs">
+                <q-input v-model="form.batch" data-field="batch" class="col-12 col-sm-6" dense outlined :label="t('采购批次','Batch reference')"/>
+                <div class="col-12 col-sm-6"><q-input v-model="form.seller" data-field="seller" list="seller-options" dense outlined :label="t('卖家（选填）','Seller (optional)')"/><datalist id="seller-options"><option v-for="v in s.sellers" :value="v"></option></datalist></div>
+                <q-input v-model="form.date" class="col-12 col-sm-6" type="date" dense outlined :label="t('收货日期','Date received')"/>
+                <q-select v-model="form.wh" class="col-12 col-sm-6" dense outlined :options="warehouseOptions" emit-value map-options :label="t('入库仓库','Receiving warehouse')"/>
+              </div>
+            </details>
+            <q-banner v-if="!s.warehouses.length" dense class="bg-orange-1">{{t('首次入库将自动建立收货仓，之后可在仓库管理中调整。','First receipt creates a receiving warehouse. You can adjust it in warehouse management.')}}</q-banner>
+          </div></div>
+      </template>
+      <template v-if="modal==='posted'">
+        <div class="text-subtitle1">{{currentReceipt.batch}}<span v-if="currentReceipt.seller"> · {{currentReceipt.seller}}</span></div><div v-if="currentReceipt.quantity!=null">{{currentReceipt.date}} · {{t('电脑总数','Computers')}} {{currentReceipt.quantity}} · {{t('整批收购总金额（AUD）','Batch purchase total (AUD)')}} {{price(currentReceipt.total)}}</div><div v-else>{{currentReceipt.date}} · {{t('清单 / 实收','Listed / received')}} {{count(currentReceipt,'listed')}} / {{count(currentReceipt,'actual')}} · {{t('清单总额','Manifest total')}} {{price(currentReceipt.total)}} · {{t('实收收购合计','Received cost')}} {{cash(receivedCost(currentReceipt.lines))}}</div>
+        <q-markup-table v-if="currentReceipt.quantity==null" flat bordered><thead><tr><th class="text-left">{{t('设备','Device')}}</th><th>{{t('实收 / 清单','Received / listed')}}</th><th>{{t('卖家标称配置','Declared specs')}}</th><th>{{t('单价','Unit cost')}}</th></tr></thead><tbody><tr v-for="l in currentReceipt.lines"><td>{{l.brand}} {{l.model}}</td><td>{{l.actual}} / {{l.listed}}</td><td>{{l.declared||'—'}}</td><td>{{price(l.unitPrice)}}</td></tr></tbody></q-markup-table>
+        <q-list separator><q-item v-for="u in receiptUnits" :key="u.n"><q-item-section><q-item-label><q-btn flat dense no-caps color="primary" :label="M.code(u.n)" @click="trace(u.n)"/></q-item-label><q-item-label caption>{{[u.brand,u.model].filter(Boolean).join(' ')||t('待初检登记','Awaiting inspection details')}} · {{costLabel(u)}} {{price(u.unitPrice)}}</q-item-label></q-item-section><q-item-section side><q-btn flat dense color="primary" icon="sell" :label="t('设备标签','Label')" @click="openLabel(u.n)"/></q-item-section></q-item></q-list>
+      </template>
+      <template v-if="modal==='sale'">
+        <div><div class="text-subtitle1 q-mb-sm">{{t('本次出售渠道','Sales channel for this dispatch')}}</div><q-btn-toggle v-model="form.channel" data-field="sale-channel" :options="saleChannelOptions" no-caps unelevated toggle-color="primary" color="grey-2" text-color="grey-8" :disable="busy"/></div>
+        <q-banner dense class="bg-blue-1">{{t('本次所选设备统一使用此渠道。确认出库后即记为已售，并自动扣除待售库存和在库数量。','All selected devices use this channel. Confirming dispatch marks them sold and deducts them from ready stock and physical inventory.')}}</q-banner>
+        <q-card v-for="e in form.entries" :key="e.n" flat bordered><q-card-section>
+          <div class="text-subtitle1">{{M.code(e.n)}} · {{item(e.n).brand}} {{item(e.n).model}}</div>
+          <div class="text-caption text-grey-7 q-mb-md">{{batch(item(e.n).receipt).batch}} · {{whName(item(e.n).wh)}}</div>
+          <div class="row items-center q-col-gutter-md">
+            <div v-if="cents(item(e.n).unitPrice)!==null" class="col-12 col-sm-4"><div class="text-caption text-grey-7">{{costLabel(item(e.n))}} (AUD)</div>{{price(e.purchase)}}</div>
+            <q-input v-else v-model="e.purchase" data-field="missing-cost" class="col-12 col-sm-4" dense outlined inputmode="decimal" :label="t('补录收购价（AUD）','Missing purchase price (AUD)')"/>
+            <q-input v-model="e.price" data-field="sale-price" class="col-12 col-sm-4" dense outlined inputmode="decimal" :label="t('实际成交价（AUD）','Actual sale price (AUD)')"/>
+            <div class="col-12 col-sm-4"><div class="text-caption text-grey-7">{{t('买卖差额（AUD）','Sale less purchase (AUD)')}}</div><b>{{cents(e.price)!==null && cents(e.purchase)!==null?cash(cents(e.price)-cents(e.purchase)):'—'}}</b></div>
+          </div>
+        </q-card-section></q-card>
+        <div class="row items-center justify-between"><span>{{t('本次销售出库','Devices to dispatch')}} · {{form.entries.length}} {{t('台','units')}}</span><b>{{t('成交合计','Sale total')}} {{cash(receivedCost(form.entries.map(e=>({actual:1,unitPrice:e.price}))))}}</b></div>
+      </template>
+      <template v-if="modal==='warehouse'">
+        <q-input v-model="form.name" dense outlined autofocus :label="t('仓库名称 *','Warehouse name *')"/>
+        <q-input v-model="form.location" dense outlined type="textarea" autogrow :label="t('仓库位置','Warehouse location')"/>
+        <q-input v-model="form.purpose" dense outlined type="textarea" autogrow :label="t('仓库用途','Warehouse purpose')"/>
+      </template>
+      <template v-if="modal==='warehouseCard'"><div class="row q-col-gutter-md"><div v-for="field in warehouseFields" :key="field[0]" class="col-6"><div class="text-caption text-grey-7">{{field[0]}}</div><div class="text-body2 text-weight-medium">{{field[1]||'—'}}</div></div></div></template>
+      <template v-if="modal==='settings'"><q-select v-model="form.zone" dense outlined :options="M.zones" :label="t('现场时区','Site time zone')"/><div class="row q-col-gutter-md"><q-select v-for="k in M.physicalStages" :key="k" v-model="form.routes[k]" class="col-12 col-sm-6" dense outlined :options="warehouseOptions" emit-value map-options :label="stage(k)"/></div></template>
+      {{ WORK_CALENDAR }}
+      {{ TIME_CORRECTION }}
+      {{ TASK_REMINDERS }}
+      <template v-if="modal==='employee'&&boss">
+        <q-input v-model="form.name" data-field="employee-name" dense outlined autofocus :label="t('员工姓名','Employee name')"/>
+        <q-input v-model="form.username" data-field="employee-username" dense outlined :label="t('账号名','Account name')" :hint="t('使用字母、数字、点、横线或下划线','Use letters, numbers, dots, hyphens or underscores')"/>
+        <q-select v-model="form.role" data-field="employee-role" dense outlined :options="roleOptions" emit-value map-options :label="t('作业范围','Work scope')"/>
+        <div class="text-body2">{{t('可领取区域','Available stations')}} · {{M.roleStages[form.role].map(stage).join(' / ')}}</div>
+      </template>
+      <template v-if="modal==='employeeDelete'&&boss">
+        <div class="text-subtitle1">{{form.name}} · {{form.username}}</div>
+        <div>{{t('删除后，该员工账号将无法继续领取或提交任务。历史操作和工时记录会保留。','After deletion, this account can no longer claim or submit tasks. Past work and time records remain available.')}}</div>
+        <q-banner v-if="s.units.some(u=>u.owner===form.id)" dense class="bg-orange-1">{{t('将结束当前计时，并退回待领取的设备数量','Timers will end and these devices will return to their queues')}} · {{s.units.filter(u=>u.owner===form.id).length}}</q-banner>
+      </template>
+      <template v-if="modal==='workForm'"><q-card flat bordered v-for="e in form.entries" :key="e.n"><q-card-section><div class="q-gutter-y-md">
+        <div class="row items-center"><b>{{M.code(e.n)}} · {{item(e.n).brand}} {{item(e.n).model}}</b><q-space/><q-btn flat dense color="primary" :label="t('设备履历','Device history')" @click="trace(e.n)"/></div>
+        <div class="text-body2 text-grey-7">{{t('卖家标称配置','Seller specs')}} · {{item(e.n).declared||'—'}}<br>{{t('当前实测配置','Current specs')}} · {{summary(item(e.n))}}</div>
+        <q-banner v-if="oldFault(item(e.n))" dense class="bg-orange-1">{{t('最近报告的故障','Last reported fault')}} · {{faultLine(oldFault(item(e.n)))}}</q-banner>
+        <div v-if="['inspect','repair','refine'].includes(form.stage)" class="row q-col-gutter-md">
+          <template v-if="form.stage==='inspect'">
+            <q-select v-model="e.type" class="col-12 col-sm-4" dense outlined :options="options(M.types)" emit-value map-options :label="t('设备类型','Device type')"/>
+            <q-input v-model="e.brand" data-field="inspect-brand" class="col-12 col-sm-4" dense outlined :label="t('品牌','Brand')"/>
+            <q-input v-model="e.model" data-field="inspect-model" class="col-12 col-sm-4" dense outlined :label="t('型号','Model')"/>
+          </template>
+          <q-input v-if="form.stage==='inspect'" v-model="e.serial" class="col-12 col-sm-4" dense outlined :label="t('原厂序列号','Manufacturer serial')"/>
+          <q-input v-for="k in editSpecKeys(e)" :key="k" v-model="e.spec[k]" :data-spec="k" class="col-12 col-sm-4" dense outlined :label="label(M.specs[k])"/>
+        </div>
+        <q-checkbox v-if="['repair','refine'].includes(form.stage)" v-model="e.replaced" :label="t('本次更换了硬盘，重置当前盘核验状态','Drive replaced. Start a new verification record')"/>
+        <template v-if="['inspect','recheck'].includes(form.stage)"><div class="text-subtitle2">{{t('当前硬盘','Current drive')}} #{{e.prep.drive}}</div><div class="row q-col-gutter-md">
+          <q-select v-model="e.prep.wipe" data-field="wipe" class="col-12 col-sm-6" dense outlined :options="options(M.wipes)" emit-value map-options :label="t('数据清除','Data erasure')"/>
+          <q-select v-model="e.prep.system" data-field="system" class="col-12 col-sm-6" dense outlined :options="options(M.systems)" emit-value map-options :label="t('操作系统','OS readiness')"/>
+        </div></template>
+        <q-select v-model="e.result" data-field="result" dense outlined :options="resultOptions(e)" emit-value map-options :label="t('处理结果','Outcome')"/>
+        <template v-if="['fail','functional'].includes(e.result)"><div class="text-subtitle2">{{t('故障现象（可多选）','Fault symptoms (multiple)')}}</div><div class="row q-gutter-sm"><q-checkbox v-for="(v,k) in M.faults" :key="k" v-model="e.faults" :val="k" :data-fault="k" :label="label(v)"/></div>
+          <q-input v-if="e.faults.includes('other')" v-model="e.other" dense outlined :label="t('其它故障说明','Other fault description')"/></template>
+        <q-input v-model="e.note" data-field="note" type="textarea" autogrow dense outlined :label="['repair','refine'].includes(form.stage)?t('实际处理项目及原因','Work performed and cause'):t('处理说明','Notes')"/>
+      </div></q-card-section></q-card></template>
+      <template v-if="modal==='devices'"><q-list separator><q-item v-for="n in drill.ids" :key="n" clickable v-ripple @click="trace(n)"><q-item-section>{{M.code(n)}} · {{item(n).brand}} {{item(n).model}}</q-item-section><q-item-section side>{{stage(item(n).stage)}}</q-item-section></q-item></q-list><div v-if="!drill.ids.length">{{t('暂无设备','No devices')}}</div></template>
+      <template v-if="modal==='batchProgress'&&boss&&batchProgress">
+        <div><div class="text-subtitle1 text-weight-medium">{{batchProgress.receipt.batch}}</div><div class="text-caption text-grey-7">{{batchProgress.receipt.seller||'—'}} · {{t('收货日期','Received date')}} {{batchProgress.receipt.date}}</div></div>
+        <div><div class="row items-center justify-between q-mb-sm"><span>{{batchStatusLabel(batchProgress)}} · {{t('入库','Received')}} {{batchProgress.total}} {{t('台','devices')}}</span><b>{{t('已处理','Processed')}} {{batchProgress.settled}} / {{batchProgress.total}} · {{batchPercent(batchProgress)}}</b></div>
+          <div class="bi-batch-track" role="progressbar" :aria-label="t('批次处理进度','Batch processing progress')" :aria-valuenow="batchProgress.settled" :aria-valuemax="batchProgress.total||1" aria-valuemin="0"><i v-for="k in ['ready','sold','scrap','wip']" :key="k" :style="{width:(batchProgress.total?batchProgress.counts[k]/batchProgress.total*100:0)+'%',background:batchGroupColors[k]}"></i></div>
+        </div>
+        <div class="bi-metrics" data-report="batch-detail"><q-card v-for="(name,k) in batchGroupNames" :key="k" flat bordered><q-card-section class="bi-metric-value"><span><i class="bi-dot q-mr-xs" :style="{'--mark':batchGroupColors[k]}"></i>{{name}}</span><b :data-batch-detail-metric="k">{{batchProgress.counts[k]}}</b></q-card-section></q-card></div>
+        <div class="text-caption text-grey-7">{{t('已处理包含待售、已售及已报废设备。下方按当前环节显示每台设备，点击设备编号可查看完整流转履历。','Processed includes ready, sold and scrapped devices. Devices below show their current stage; open an asset to view its full history.')}}</div>
+        <div class="row items-center q-gutter-sm" data-control="batch-stage-filter">
+          <q-btn dense no-caps :outline="!!form.stage" :unelevated="!form.stage" color="primary" :label="t('全部设备','All devices')+' '+batchProgress.total" data-batch-stage="all" @click="form.stage=''"/>
+          <q-btn v-for="r in batchStageRows" :key="r.key" dense no-caps :outline="form.stage!==r.key" :unelevated="form.stage===r.key" color="primary" :label="r.label+' '+r.count" :data-batch-stage="r.key" @click="form.stage=r.key"/>
+        </div>
+        <div class="row items-center q-gutter-sm"><div class="text-caption text-grey-7">{{t('当前显示','Showing')}} {{batchDeviceRows.length}} / {{batchProgress.total}} {{t('台','devices')}}</div><q-space/><q-input v-model="form.search" dense outlined rounded clearable data-field="batch-device-search" :placeholder="t('设备号 / 型号 / 序列号','Asset / model / serial')" @clear="form.search=''"><template #append><q-icon name="search"/></template></q-input></div>
+        <q-table flat bordered data-table="batch-devices" :rows="batchDeviceRows" :columns="batchDeviceColumns" row-key="n" :rows-per-page-options="[10,25,50]" :no-data-label="t('暂无符合条件的设备','No matching devices')" class="fos-warehouses-table">
+          <template #body-cell-asset="p"><q-td :props="p"><q-btn flat dense no-caps color="primary" :label="p.value" :data-batch-device="p.row.n" @click="trace(p.row.n)"/></q-td></template>
+          <template #body-cell-model="p"><q-td :props="p">{{p.value}}<div v-if="p.row.serial" class="text-caption text-grey-7">{{t('序列号','Serial')}} · {{p.row.serial}}</div></q-td></template>
+          <template #body-cell-stage="p"><q-td :props="p"><q-badge :color="p.row.stage==='scrap'?'negative':['ready','sold'].includes(p.row.stage)?'positive':'primary'" :label="p.value"/></q-td></template>
+          <template #body-cell-warehouse="p"><q-td :props="p">{{p.value}}<div class="text-caption text-grey-7">{{deviceWarehouseNote(p.row)}}</div></q-td></template>
+          <template #body-cell-actions="p"><q-td :props="p"><q-btn flat dense no-caps color="primary" icon="history" :label="t('流转履历','History')" @click="trace(p.row.n)"/></q-td></template>
+        </q-table>
+      </template>
+      <template v-if="modal==='staffDetail'&&boss">
+        <div class="row items-center q-gutter-md">
+          <div class="col"><div class="text-subtitle1">{{person(form.p)}} · {{employeeById(form.p)?.username}}</div><div v-if="employeeById(form.p)?.deletedAt" class="text-caption text-grey-7">{{t('账号删除时间','Account deleted')}} · {{time(employeeById(form.p).deletedAt)}}</div></div>
+        </div>
+        <div data-period-scope="detail">{{ STAFF_PERIOD }}</div>
+        <template v-if="staffRange">
+        <div class="bi-metrics" data-report="employee-detail">
+          <q-card flat bordered><q-card-section class="bi-metric-value"><span>{{t('作业工时','Task hours')}}</span><b data-detail-metric="hours">{{detailStats.hours.toFixed(2)}} h</b></q-card-section></q-card>
+          <q-card flat bordered><q-card-section class="bi-metric-value"><span>{{t('完成台次','Completed operations')}}</span><b data-detail-metric="done">{{detailStats.done.length}}</b></q-card-section></q-card>
+          <q-card flat bordered><q-card-section class="bi-metric-value"><span>{{t('进行中','In progress')}}</span><b data-detail-metric="pending">{{detailStats.pending}}</b></q-card-section></q-card>
+          <q-card flat bordered><q-card-section class="bi-metric-value"><span>{{t('台次 / 小时','Operations / hour')}}</span><b>{{detailStats.rate}}</b></q-card-section></q-card>
+        </div>
+        <div class="text-caption text-grey-7">{{t('按实际提交顺序连续计时：首台从领取开始，下一台从上一次提交开始，自动扣除已设置的休息。未提交时暂记到最早领取的设备，提交其他设备时自动归到实际提交设备。一次批量提交多台均分本段有效工时。统计按所选日期范围计算，首次作息生效前不扣休息。','Timing follows submission order: the first device starts at claim, the next at the previous submission, excluding configured rest. Open time is provisionally assigned to the oldest claim and attributed to whichever device is submitted next. Batch submissions share the segment equally. Totals use the selected dates; no rest is deducted before the first schedule.')}}</div>
+        <q-banner v-if="detailStats.missing" dense class="bg-orange-1">{{t('部分历史任务缺少领取时间，工时待核对。','Some historical tasks have no claim timestamp. Their duration is unavailable.')}}</q-banner>
+        <q-list v-if="detailStats.done.length" bordered separator>
+          <q-item-label header>{{t('各工序完成量','Completions by station')}} · {{t('重复处理','Repeat operations')}} {{detailStats.rework}}</q-item-label>
+          <q-item v-for="k in M.workStages.filter(k=>detailStats.done.some(h=>h.from===k))" :key="k"><q-item-section>{{stage(k)}}</q-item-section><q-item-section side>{{detailStats.done.filter(h=>h.from===k).length}} {{t('台次','operations')}}</q-item-section></q-item>
+        </q-list>
+        <q-btn-toggle v-model="form.filter" :options="detailFilters" no-caps unelevated toggle-color="primary" color="white" text-color="primary" data-control="employee-task-filter"/>
+        <q-list bordered separator data-list="employee-tasks">
+          <q-item v-for="x in detailRows" :key="x.id" clickable v-ripple :data-task="x.id" @click="trace(x.n)">
+            <q-item-section><q-item-label>{{M.code(x.n)}} · {{stage(x.from)}}</q-item-label>
+              <q-item-label caption>{{taskTime(x.start)}} → {{x.end?taskTime(x.end):taskStatus(x)}}</q-item-label>
+              <q-item-label v-if="x.timingStart" caption class="text-primary" :data-timing-start="x.id">{{t('本台计时开始','Task timing starts')}} · {{taskTime(x.timingStart)}}<span v-if="x.sharedTiming"> · {{t('批量提交分摊','Shared batch time')}}</span></q-item-label>
+              <q-item-label v-if="x.adjustedEnd" caption class="text-primary">{{t('修正计时截止','Corrected timing cutoff')}} · {{taskTime(x.adjustedEnd)}}</q-item-label>
+              <q-item-label v-else-if="x.corrections?.some(c=>c.kind!=='linkedStart')" caption>{{t('已恢复本台结束计时','Task end timing restored')}}</q-item-label>
+              <q-item-label v-if="x.corrections?.some(c=>c.kind==='linkedStart')" caption class="text-primary">{{t('含起点联动修改记录','Includes linked start corrections')}}</q-item-label>
+              <q-item-label v-if="x.event" caption>{{desc(x.event)}}<span v-if="x.event.note"> · {{x.event.note}}</span></q-item-label>
+            </q-item-section>
+            <q-item-section side><span :data-counted-task="x.id">{{t('计入','Counted')}} {{effortDuration(x)}}</span><q-item-label caption>{{t('含排队的经过时间','Elapsed including queue')}} {{effortDuration(x,true)}}</q-item-label><q-item-label caption>{{taskStatus(x)}}</q-item-label>
+              <q-btn v-if="(x.timingStart||x.corrections?.length)&&['active','complete','released'].includes(x.status)" flat dense no-caps color="primary" icon="edit_calendar" :data-correct-task="x.id" :label="x.corrections?.length?t('修正 / 记录','Correct / history'):t('修正工时','Correct time')" @click.stop="openTimeCorrection(x)"/>
+            </q-item-section>
+          </q-item>
+          <q-item v-if="!detailRows.length"><q-item-section class="text-grey-7">{{t('所选范围与状态暂无任务记录','No tasks for the selected range and status')}}</q-item-section></q-item>
+        </q-list>
+        </template>
+      </template>
+      <template v-if="modal==='label'||modal==='batchLabels'">
+        <div v-if="modal==='batchLabels'" class="text-subtitle1">{{currentReceipt.batch}} · {{t('共','Total')}} {{labelUnits.length}} {{t('张标签','labels')}}</div>
+        <div class="text-caption text-grey-7">{{t('A4 排版，每台一张，标签宽 55 mm。打印时使用 100% 比例并关闭页眉页脚。','A4 layout, one 55 mm wide label per device. Print at 100% scale with headers and footers off.')}}</div>
+        <div class="refurb-label-sheet">
+          <div v-for="u in labelUnits" :key="u.n" class="refurb-print-label" :data-label="u.n"><b>{{M.code(u.n)}}</b><div v-if="u.brand||u.model">{{u.brand}} {{u.model}}</div><svg :ref="el=>barcode(el,u.n)"></svg><div class="refurb-label-batch">{{batch(u.receipt).batch}}</div></div>
+        </div>
+      </template>
+      </div>
+    </q-card-section>
+    <q-card-actions align="right" class="q-px-md q-pb-md">
+      <q-btn v-if="modal==='batchProgress'&&boss" flat no-caps color="primary" icon="timer" data-act="batch-device-times" :label="t('查看本批单机用时','Device times for this batch')" @click="openBatchTimes(form.id)"/>
+      <q-btn flat :disable="busy" :label="modal==='reminderSettings'||modal==='timeCorrection'&&form.returnTo==='taskReminders'?t('返回提醒列表','Back to reminders'):modal==='timeCorrection'?t('返回员工详情','Back to employee'):(isForm||['employeeDelete','clearTestData'].includes(modal))?t('取消','Cancel'):t('关闭','Close')" @click="dismissDialog"/>
+      <template v-if="modal==='import'&&manifest.file">
+        <q-btn v-if="!manifest.extracted" flat color="primary" :disable="manifest.importing" :label="t('对照原单手工填单','Review manually')" @click="manifest.review('manual')"/>
+        <q-btn v-if="manifest.extracted" flat color="primary" data-act="review-table" :disable="manifest.importing" :label="t('使用本地匹配结果','Use local match')" @click="manifest.review('table')"/>
+        <q-btn unelevated color="primary" data-act="recognize" :disable="manifest.recognition!=='ready'||(manifest.importing&&!manifest.recognizing)" :loading="manifest.recognizing" :label="t('AI 识别 · ','Recognize · ')+aiProviderName" @click="manifest.review('ai')"/>
+      </template>
+      <q-btn v-if="modal==='receipt'" flat :disable="busy" :label="t('保存草稿','Save draft')" @click="saveReceipt(false)"/>
+      <q-btn v-if="isForm" :type="standalone?'submit':'button'" @click="!standalone&&submitDialog()" unelevated color="primary" :loading="busy" :data-act="modal==='receipt'?'post':modal==='workForm'?'submit-work':modal==='sale'?'confirm-sale':'save'" :label="modal==='receipt'?t('确认入库','Confirm receipt'):modal==='workForm'?t('提交结果','Submit results'):modal==='sale'?(form.channel==='online'?t('确认线上出库','Confirm online sale'):form.channel==='offline'?t('确认线下出库','Confirm offline sale'):t('确认销售出库','Confirm sale')):t('保存','Save')"/>
+      <q-btn v-if="modal==='employeeDelete'&&boss" unelevated color="negative" data-act="confirm-delete-employee" :loading="busy" :label="t('确认删除','Confirm deletion')" @click="deleteEmployee"/>
+      <q-btn v-if="modal==='clearTestData'&&boss" unelevated no-caps color="negative" data-act="confirm-clear-test-data" :loading="busy" :disable="form.revision!==s.revision||(form.mode==='workspace'&&form.confirmation.trim()!==t('清空','RESET'))" :label="t('确认清除','Confirm deletion')" @click="confirmCleanup"/>
+      <span v-if="modal==='clearTestData'&&form.revision!==s.revision" class="text-negative" role="alert">{{t('数据已变化，请取消并重新核对。','Data changed. Cancel and review again.')}}</span>
+      <q-btn v-if="modal==='posted'" unelevated color="primary" icon="print" data-act="batch-labels" :disable="!receiptUnits.length" :label="t('批量打印标签','Print batch labels')" @click="openBatchLabels"/>
+      <q-btn v-if="modal==='batchLabels'" flat :disable="printing" :label="t('返回收货单','Back to receipt')" @click="openReceipt(currentReceipt)"/>
+      <q-btn v-if="['label','batchLabels'].includes(modal)&&standalone" unelevated color="primary" icon="print" data-act="print-labels" :loading="printing" :disable="!labelUnits.length" :label="t('打印标签','Print labels')" @click="printLabels"/>
+    </q-card-actions></q-form>
+  </q-card>
+</q-dialog>
+<q-dialog :model-value="!!unit" @update:model-value="v=>{if(!v)activeDevice=null}">
+  <q-card v-if="unit" class="refurb-dialog" style="width:640px;max-width:94vw">
+    <q-card-section class="row no-wrap items-center q-pb-sm"><div class="text-h6 col">{{M.code(unit.n)}} · {{t('设备履历','Device history')}}</div><q-btn flat round dense icon="close" :aria-label="t('关闭','Close')" @click="activeDevice=null"/></q-card-section>
+    <q-separator class="q-mt-sm"/><q-card-section class="refurb-dialog-body"><div class="text-subtitle1">{{unit.brand}} {{unit.model}}</div><div class="text-body2 text-grey-7 q-mb-md">{{stage(unit.stage)}} · {{deviceWarehouse(unit)}} · {{batch(unit.receipt).batch}}</div>
+      <div class="row q-col-gutter-md"><div v-for="field in deviceFields" :key="field[0]" class="col-6"><div class="text-caption text-grey-7">{{field[0]}}</div><div>{{field[1]||'—'}}</div></div></div>
+      <q-separator class="q-my-md"/><q-list separator><q-item-label header>{{t('工序记录','Process history')}}</q-item-label>
+        <q-item v-for="(h,i) in [...unit.history].reverse()" :key="i"><q-item-section><q-item-label>{{desc(h)}}</q-item-label><q-item-label caption>{{time(h.at)}} · {{person(h.by)}}<template v-if="h.wh"> · {{whName(h.wh)}}</template></q-item-label>
+        <q-item-label v-if="h.note">{{h.note}}</q-item-label><q-item-label v-if="h.faults?.length">{{faultLine(h)}}</q-item-label>
+        <q-item-label v-for="k in Object.keys(h.spec||{}).filter(k=>(h.before?.[k]||'')!==(h.spec[k]||''))">{{label(M.specs[k])}} · {{h.before?.[k]||'—'}} → {{h.spec[k]||'—'}}</q-item-label>
+        <q-item-label v-if="h.prep&&(h.replaced||h.prep.wipe!==h.beforePrep.wipe||h.prep.system!==h.beforePrep.system)">{{t('硬盘','Drive')}} #{{h.beforePrep.drive}} → #{{h.prep.drive}} · {{label(M.wipes[h.prep.wipe])}} · {{label(M.systems[h.prep.system])}}</q-item-label></q-item-section></q-item>
+      </q-list></q-card-section><q-card-actions align="right" class="q-px-md q-pb-md"><q-btn flat :label="t('返回','Back')" @click="activeDevice=null"/></q-card-actions>
+  </q-card>
+</q-dialog>

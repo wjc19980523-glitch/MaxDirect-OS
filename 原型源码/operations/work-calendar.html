@@ -1,0 +1,37 @@
+<template v-if="modal==='workCalendar'&&boss">
+  <q-banner dense class="bg-blue-1">{{t('员工只需领取设备和提交结果。上班时段内自动计时，午休、下班和非工作日自动排除，未完成任务保留领取状态。','Employees only claim devices and submit results. Work periods count automatically; breaks and off-duty hours are excluded. Open tasks remain assigned.')}}</q-banner>
+  <div v-if="!s.workCalendar.periods.length" class="text-caption text-grey-7">{{t('下方时间为填写示例，请按实际作息修改后保存。保存前沿用原计时。','The times below are examples. Adjust and save your actual schedule. Until then, elapsed timing remains.')}}</div>
+  <div class="row q-col-gutter-md">
+    <q-input v-model="form.rule.effectiveFrom" type="date" dense outlined class="col-12 col-sm-6" data-field="schedule-effective" :label="t('生效日期','Effective date')"/>
+    <q-select v-model="form.rule.zone" :options="M.zones" dense outlined class="col-12 col-sm-6" data-field="schedule-zone" :label="t('工作时间使用的时区','Schedule time zone')"/>
+  </div>
+  <div><div class="text-subtitle2">{{t('每周工作日','Weekly workdays')}}</div><div class="row q-gutter-sm"><q-checkbox v-for="d in weekdays" :key="d.value" v-model="form.rule.weekdays" :val="d.value" :label="d.label" :data-workday="d.value"/></div></div>
+  <div class="row q-col-gutter-md">
+    <q-input v-model="form.rule.start" type="time" dense outlined class="col-6" data-field="schedule-start" :label="t('上班时间','Shift starts')"/>
+    <q-input v-model="form.rule.end" type="time" dense outlined class="col-6" data-field="schedule-end" :label="t('下班时间','Shift ends')"/>
+  </div>
+  <q-checkbox v-model="form.rule.lunchEnabled" data-field="schedule-lunch-enabled" :label="t('扣除固定午休','Deduct a fixed break')"/>
+  <div v-if="form.rule.lunchEnabled" class="row q-col-gutter-md">
+    <q-input v-model="form.rule.lunchStart" type="time" dense outlined class="col-6" data-field="schedule-lunch-start" :label="t('午休开始','Break starts')"/>
+    <q-input v-model="form.rule.lunchEnd" type="time" dense outlined class="col-6" data-field="schedule-lunch-end" :label="t('午休结束','Break ends')"/>
+  </div>
+  <div class="text-caption text-grey-7">{{t('下班早于上班时按次日下班计算。规则按班次开始日期生效，已经开始的跨夜班次沿用原规则至下班。同一生效日期会替换该条规则，首次生效前的记录保持原计时。','An earlier end time means next-day finish. Effective rules follow the shift-start date; an overnight shift keeps its original schedule until it ends. Saving the same date replaces that rule; time before the first rule retains elapsed timing.')}}</div>
+  <details v-if="s.workCalendar.periods.length" class="calendar-history"><summary>{{t('查看已保存的工作时间规则','Saved schedule rules')}} · {{s.workCalendar.periods.length}}</summary>
+    <q-list separator><q-item v-for="r in s.workCalendar.periods" :key="r.effectiveFrom"><q-item-section><q-item-label>{{r.effectiveFrom}} {{t('起生效','onwards')}}</q-item-label><q-item-label caption>{{workRuleSummary(r)}}</q-item-label></q-item-section><q-item-section side><q-btn flat dense color="primary" :label="t('载入编辑','Load to edit')" @click="form.rule={...r,weekdays:[...r.weekdays]}"/></q-item-section></q-item></q-list>
+  </details>
+  <q-separator/>
+  <div class="row items-center"><div class="text-subtitle1">{{t('指定日期例外','Date exceptions')}}</div><q-space/><q-btn flat dense no-caps color="primary" icon="add" data-act="schedule-exception" :label="t('添加例外','Add exception')" @click="addWorkException"/></div>
+  <div class="text-caption text-grey-7">{{t('用于节假日、请假、提前下班或加班。员工例外优先于同日全员例外；日期按班次开始日填写。修改或移除例外会重新计算该日工时，并保留修改记录。','Use for holidays, leave, early finishes or overtime. Individual exceptions override all-staff exceptions on the same shift-start date. Changes recalculate that date and are logged.')}}</div>
+  <q-card v-for="(e,i) in form.exceptions" :key="i" flat bordered :data-exception="i"><q-card-section class="q-gutter-y-md">
+    <div class="row items-center"><span>{{t('日期例外','Exception')}} {{i+1}}</span><q-space/><q-btn flat round dense color="negative" icon="remove_circle_outline" :aria-label="t('移除此例外','Remove exception')" :data-remove-exception="i" @click="form.exceptions.splice(i,1)"/></div>
+    <div class="row q-col-gutter-md"><q-input v-model="e.date" type="date" dense outlined class="col-12 col-sm-6" data-field="exception-date" :label="t('日期','Date')"/><q-select v-model="e.employeeId" :options="calendarPeople" emit-value map-options dense outlined class="col-12 col-sm-6" data-field="exception-person" :label="t('适用员工','Applies to')"/></div>
+    <q-checkbox v-model="e.working" data-field="exception-working" :label="t('当天安排工作（不勾选则全天休息）','Work on this date (unchecked means a full day off)')"/>
+    <template v-if="e.working">
+      <div class="row q-col-gutter-md"><q-input v-model="e.start" type="time" dense outlined class="col-6" data-field="exception-start" :label="t('上班时间','Shift starts')"/><q-input v-model="e.end" type="time" dense outlined class="col-6" data-field="exception-end" :label="t('下班时间','Shift ends')"/></div>
+      <q-checkbox v-model="e.lunchEnabled" data-field="exception-lunch-enabled" :label="t('扣除固定午休','Deduct a fixed break')"/>
+      <div v-if="e.lunchEnabled" class="row q-col-gutter-md"><q-input v-model="e.lunchStart" type="time" dense outlined class="col-6" data-field="exception-lunch-start" :label="t('午休开始','Break starts')"/><q-input v-model="e.lunchEnd" type="time" dense outlined class="col-6" data-field="exception-lunch-end" :label="t('午休结束','Break ends')"/></div>
+    </template>
+    <q-input v-model="e.note" dense outlined data-field="exception-note" :label="t('备注，例如节假日、请假或加班','Note, e.g. holiday, leave or overtime')"/>
+  </q-card-section></q-card>
+  <div v-if="!form.exceptions.length" class="text-caption text-grey-7">{{t('暂无日期例外，按每周工作时间执行。','No date exceptions. The weekly schedule applies.')}}</div>
+</template>

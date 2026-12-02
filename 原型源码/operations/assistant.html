@@ -1,0 +1,107 @@
+<template v-if="page==='assistant'&&boss">
+  <div class="fos-assistant-toolbar"><q-icon name="auto_awesome" size="32px" color="primary"/><h1 class="text-h5 q-my-none">{{t('智能助手','Smart assistant')}}</h1><q-btn flat no-caps icon="vpn_key" :label="t('API 设置','API settings')" @click="go('apiKeys')"/><q-btn outline no-caps color="primary" icon="add_comment" data-act="assistant-clear" :disable="['posting','postingOrders'].includes(chatReceipt.phase)||(!assistant.messages.length&&!assistant.draft&&chatReceipt.phase==='idle')" :label="t('新对话','New chat')" @click="assistant.clear"/></div>
+  <q-card flat bordered class="fos-assistant" data-panel="assistant" @dragover.prevent @drop.prevent="chatReceipt.drop" @paste="chatReceipt.paste">
+    <q-card-section class="row items-center q-gutter-sm q-py-sm"><q-icon name="forum" color="primary"/><span class="text-weight-medium">{{t('业务对话','Operations chat')}}</span><q-space/><q-badge :color="recognition==='ready'?'green-7':'grey-7'">{{recognition==='ready'?aiProviderName+' · '+t('已配置','Configured'):t('尚未连接','Not connected')}}</q-badge></q-card-section>
+    <q-separator/>
+    <div class="fos-assistant-messages q-pa-md" data-assistant-scroll role="log" :aria-label="t('对话记录','Conversation')" aria-live="polite">
+      <div v-if="!assistant.messages.length&&chatReceipt.phase==='idle'" class="fos-assistant-empty">
+        <q-icon name="auto_awesome" color="primary" size="40px"/>
+        <h2 class="text-h6 q-mt-md q-mb-xs">{{t('想了解哪一部分业务？','What would you like to know?')}}</h2>
+        <p class="text-grey-7">{{t('可以查询库存、设备和员工记录，也可以把采购清单或销售订单直接拖进对话。','Ask about stock, devices or staff, or drop a purchase manifest or sales order into the chat.')}}</p>
+        <div class="fos-assistant-suggestions"><q-btn v-for="(question,i) in assistant.suggestions" :key="i" outline no-caps color="primary" align="left" :data-assistant-prompt="i" :disable="!assistant.available" :label="question" @click="assistant.ask(question)"/></div>
+      </div>
+      <article v-for="message in assistant.messages" :key="message.id" :class="['fos-assistant-message',{'fos-assistant-user':message.role==='user'}]" :data-assistant-message="message.role">
+        <div class="text-caption text-grey-7 q-mb-xs">{{message.role==='user'?t('你','You'):message.kind==='sale'?t('网店订单','Online orders'):message.kind==='intake'?t('清单助手','Manifest assistant'):(message.provider==='openai'?'OpenAI GPT':'Google Gemini')}}</div>
+        <div class="fos-assistant-bubble">{{message.text}}</div>
+        <q-btn v-if="message.kind==='intake'&&message.receiptId" flat dense no-caps color="primary" icon="receipt_long" data-act="assistant-open-receipt" :disable="busy" :label="t('查看收货单','View receipt')" @click="chatReceipt.openPosted(message.receiptId)"/>
+        <template v-if="message.role==='assistant'&&!message.kind">
+          <div class="row q-gutter-xs q-mt-xs" v-if="message.sources.length"><q-btn v-for="source in message.sources" :key="source.key" outline dense no-caps color="primary" icon="open_in_new" :label="source.label" :data-assistant-source="source.key" @click="openAssistantSource(source)"/></div>
+          <div class="text-caption text-grey-7 q-mt-sm">{{t('数据截至','Data as of')}} {{time(message.asOf)}} · {{s.zone}}<span v-if="message.revision!==s.revision" class="text-orange-9"> · {{t('业务数据已有更新，可重新提问','Business data has changed; ask again to refresh')}}</span></div>
+        </template>
+      </article>
+      <div v-if="assistant.pending" role="status" class="q-pa-sm" data-assistant-loading><div class="text-primary q-mb-sm">{{t('正在查询业务记录并整理回答…','Querying business records and preparing an answer…')}}</div><q-linear-progress indeterminate style="max-width:260px"/></div>
+      <section v-if="chatReceipt.phase!=='idle'" class="fos-assistant-file fos-assistant-file-body" data-assistant-intake :aria-label="chatReceipt.ordersMode?t('网店订单','Online orders'):t('清单入库','Receive a manifest')">
+        <div class="fos-assistant-file-head">
+          <q-icon name="description" color="primary" size="24px"/>
+          <div>
+            <h2>{{chatReceipt.ordersMode?t('核对网店订单','Review online orders'):['preview','posting'].includes(chatReceipt.phase)?t('核对收货单','Review receipt'):t('识别清单','Read file')}}</h2>
+            <div v-if="chatReceipt.name" class="text-caption text-grey-7">{{chatReceipt.name}}<span v-if="chatReceipt.preview?.manifest?.sheet"> · {{chatReceipt.preview.manifest.sheet}}</span></div>
+          </div>
+          <q-btn v-if="chatReceipt.phase==='preview'" flat dense no-caps color="primary" icon="open_in_new" data-act="assistant-open-original" :label="t('查看原单','View original')" @click="chatReceipt.openOriginal()"/>
+        </div>
+        <div v-if="aiProvider==='openai'&&chatReceipt.name?.toLowerCase().endsWith('.xls')" class="text-caption text-orange-10" data-assistant-xls-notice>{{t('OpenAI 最多读取旧版 XLS 每张工作表的前 1,000 行。清单更长时，请另存为 XLSX 再上传。','OpenAI reads up to the first 1,000 rows per worksheet in legacy XLS files. Save longer manifests as XLSX and upload them again.')}}</div>
+        <q-select v-if="chatReceipt.phase==='sheet'||(chatReceipt.phase==='error'&&chatReceipt.canRetry&&chatReceipt.sheets.length>1)" v-model="chatReceipt.sheet" dense outlined emit-value map-options data-field="assistant-sheet" :options="chatReceipt.sheets.map((sheet,i)=>({label:sheet,value:i}))" :label="t('选择清单所在工作表','Select the manifest worksheet')"/>
+        <template v-if="chatReceipt.phase==='sheet'">
+          <div class="fos-assistant-actions">
+            <q-btn flat no-caps data-act="assistant-cancel-receipt" :label="t('取消','Cancel')" @click="chatReceipt.cancel()"/>
+            <q-btn unelevated no-caps color="primary" data-act="assistant-recognize-sheet" :label="t('识别此工作表','Read worksheet')" @click="chatReceipt.recognize()"/>
+          </div>
+        </template>
+        <div v-if="['reading','recognizing','posting','postingOrders'].includes(chatReceipt.phase)" role="status" data-assistant-intake-loading>
+          <div class="text-body2 q-mb-sm">{{chatReceipt.phase==='postingOrders'?t('正在登记线上出库…','Posting online sales…'):chatReceipt.phase==='reading'?t('正在读取本机文件…','Reading the file…'):chatReceipt.phase==='recognizing'?t(aiProviderName+' 正在识别清单…',aiProviderName+' is reading the manifest…'):t('正在登记收货和生成设备编号…','Recording the receipt and creating device IDs…')}}</div>
+          <q-linear-progress indeterminate color="primary"/>
+          <div v-if="!['posting','postingOrders'].includes(chatReceipt.phase)" class="fos-assistant-actions q-mt-xs"><q-btn flat dense no-caps :label="t('取消','Cancel')" data-act="assistant-cancel-receipt" @click="chatReceipt.cancel()"/></div>
+        </div>
+        <div v-if="chatReceipt.phase==='kind'">
+          <p>{{t('这份附件是采购入库还是销售出库？','Is this attachment for receiving a purchase or recording a sale?')}}</p>
+          <div class="fos-assistant-actions"><q-btn flat no-caps :label="t('取消','Cancel')" @click="chatReceipt.cancel()"/>
+            <q-btn outline no-caps color="primary" :label="t('卖家采购入库','Receive a purchase')" @click="chatReceipt.recognize('receipt')"/>
+            <q-btn unelevated no-caps color="primary" :label="t('网店销售出库','Import online sales')" @click="chatReceipt.recognize('orders')"/>
+          </div>
+        </div>
+        {{ ORDER_IMPORT }}
+        <template v-if="chatReceipt.phase==='preview'&&chatReceipt.preview">
+          <div class="fos-assistant-fields">
+            <q-input v-model.trim="chatReceipt.preview.seller" dense outlined data-field="assistant-receipt-seller" :label="t('卖家','Seller')" list="assistant-sellers"/>
+            <q-input v-model.trim="chatReceipt.preview.batch" dense outlined data-field="assistant-receipt-batch" :label="t('采购批次','Batch reference')"/>
+            <q-input v-model.number="chatReceipt.preview.quantity" dense outlined type="number" min="1" step="1" inputmode="numeric" data-field="assistant-receipt-quantity" :label="t('电脑总数（台）','Computer count')"/>
+            <q-input v-model="chatReceipt.preview.total" dense outlined inputmode="decimal" data-field="assistant-receipt-total" :label="t('整批收购金额（AUD）','Batch purchase total (AUD)')"/>
+          </div>
+          <datalist id="assistant-sellers"><option v-for="seller in s.sellers" :key="seller" :value="seller"></option></datalist>
+          <details><summary>{{t('收货日期与仓库','Receiving date and warehouse')}}</summary>
+            <div class="fos-assistant-fields">
+              <q-input v-model="chatReceipt.preview.date" dense outlined type="date" data-field="assistant-receipt-date" :label="t('收货日期','Date received')"/>
+              <q-select v-if="warehouseOptions.length" v-model="chatReceipt.preview.wh" dense outlined emit-value map-options data-field="assistant-receipt-warehouse" :options="warehouseOptions" :label="t('入库仓库','Receiving warehouse')"/>
+              <div v-else class="text-caption text-grey-7">{{t('首次入库时将自动建立收货仓。','The first receipt creates a receiving warehouse.')}}</div>
+            </div>
+          </details>
+          <details v-if="chatReceipt.preview.lines?.length"><summary>{{t('设备明细','Device lines')}} ({{chatReceipt.preview.lines.length}})</summary>
+            <div class="manifest-grid" tabindex="0" role="region" :aria-label="t('识别到的设备明细','Extracted device lines')">
+              <table><thead><tr><th scope="col">{{t('设备','Device')}}</th><th scope="col">{{t('序列号','Serial')}}</th><th scope="col">{{t('卖家标称配置','Declared specs')}}</th><th scope="col">{{t('数量','Qty')}}</th><th scope="col">{{t('单价（AUD）','Unit (AUD)')}}</th><th scope="col">{{t('行金额（AUD）','Line total (AUD)')}}</th></tr></thead>
+                <tbody><tr v-for="(line,i) in chatReceipt.preview.lines" :key="i"><td>{{[line.brand,line.model].filter(Boolean).join(' ')||'—'}}</td><td>{{line.serial||'—'}}</td><td>{{line.declared||'—'}}</td><td>{{line.listed===''||line.listed==null?'—':line.listed}}</td><td>{{price(line.unitPrice)}}</td><td>{{price(line.sourceTotal)}}</td></tr></tbody>
+              </table>
+            </div>
+          </details>
+          <ul v-if="chatReceipt.issues.length" class="fos-assistant-issues text-negative" aria-live="polite"><li v-for="issue in chatReceipt.issues" :key="issue">{{issue}}</li></ul>
+          <q-banner v-if="chatReceipt.quantityMismatch" dense class="bg-orange-1" data-assistant-quantity-mismatch>{{t('当前台数与明细合计不同。按此台数入库会生成空白设备记录，型号、配置和序列号需在初检时补录。','The count differs from the device lines. Posting with this count creates blank device records. Enter models, specifications and serials during inspection.')}}</q-banner>
+          <div v-else class="text-caption text-grey-7">{{t('确认后将按电脑总数生成设备编号，送入初检队列。','Confirming creates one device ID per computer and sends the units to initial inspection.')}}</div>
+          <div class="fos-assistant-actions">
+            <q-btn flat no-caps data-act="assistant-cancel-receipt" :disable="busy" :label="t('取消','Cancel')" @click="chatReceipt.cancel()"/>
+            <q-btn unelevated no-caps color="primary" icon="inventory_2" data-act="assistant-confirm-receipt" :disable="busy||chatReceipt.issues.length>0" :label="t('确认入库','Confirm receipt')" @click="chatReceipt.confirm()"/>
+          </div>
+        </template>
+        <q-banner v-if="chatReceipt.error" role="alert" dense class="bg-red-1 text-negative" data-assistant-intake-error>{{chatReceipt.error}}</q-banner>
+        <div v-if="chatReceipt.phase==='error'" class="fos-assistant-actions">
+          <q-btn flat no-caps data-act="assistant-cancel-receipt" :label="t('取消','Cancel')" @click="chatReceipt.cancel()"/>
+          <q-btn v-if="chatReceipt.canRetry" outline no-caps color="primary" icon="refresh" data-act="assistant-retry-intake" :label="t('重新识别','Read again')" @click="chatReceipt.recognize()"/>
+        </div>
+      </section>
+    </div>
+    <q-separator/>
+    <q-card-section class="fos-assistant-compose q-py-sm">
+      <q-banner v-if="recognition!=='ready'" dense class="bg-orange-1 q-mb-sm" data-assistant-unavailable>{{recognition==='offline'?t('标准清单表格可在本机处理。使用 AI 问答或识别 PDF、照片等附件，请打开本机工作台服务。','Standard tables can be read locally. Open the local service for AI chat, PDFs, photos and other documents.'):t('标准清单表格可直接处理。使用 AI 问答或识别 PDF、照片等附件，请先设置 API Key。','Standard tables can be read locally. Configure an API key for chat, PDFs, photos and other documents.')}} <q-btn v-if="recognition!=='offline'" flat dense no-caps color="primary" :label="t('去设置','Open settings')" @click="go('apiKeys')"/><a v-else href="http://127.0.0.1:8766/#/assistant">{{t('打开本机工作台','Open local workbench')}}</a></q-banner>
+      <q-banner v-if="assistant.error" role="alert" dense class="bg-red-1 text-negative q-mb-sm" data-assistant-error>{{assistant.error}}</q-banner>
+      <q-banner v-if="chatReceipt.phase==='idle'&&chatReceipt.error" role="alert" dense class="bg-red-1 text-negative q-mb-sm" data-assistant-intake-error>{{chatReceipt.error}}</q-banner>
+      <input ref="assistantFilePicker" hidden type="file" accept=".xlsx,.xls,.csv,.pdf,.jpg,.jpeg,.png,.webp,.txt" data-field="assistant-file" @change="chatReceipt.choose"/>
+      <q-form @submit.prevent="assistant.ask()"><div class="fos-assistant-entry">
+        <q-input v-model="assistant.draft" type="textarea" autogrow outlined dense :maxlength="4000" :disable="!assistant.canCompose" data-field="assistant-question" :aria-label="t('聊天消息','Chat message')" :placeholder="t('输入消息…','Type a message…')" @keydown="assistant.keydown">
+          <template #prepend><q-btn type="button" flat round dense icon="attach_file" data-act="assistant-attach" :disable="!chatReceipt.canAttach" :aria-label="t('添加附件','Attach a file')" @click.stop="$refs.assistantFilePicker.click()"><q-tooltip>{{t('添加附件','Attach a file')}}</q-tooltip></q-btn></template>
+        </q-input>
+
+        <q-btn v-if="assistant.pending" outline no-caps color="negative" icon="stop" data-act="assistant-stop" :label="t('停止','Stop')" @click="assistant.stop"/>
+        <q-btn v-else unelevated no-caps color="primary" icon="send" type="submit" data-act="assistant-send" :disable="!assistant.canCompose||!assistant.draft.trim()" :label="t('发送','Send')"/>
+      </div></q-form>
+      <div class="text-caption text-grey-7 q-mt-sm">{{t('网店订单表格在本机匹配。AI 问答与文件识别使用 '+aiProviderName+'。每份附件限 8 MB。','Order spreadsheets are matched locally. AI chat and document recognition use '+aiProviderName+'. File limit 8 MB.')}}</div>
+    </q-card-section>
+  </q-card>
+</template>

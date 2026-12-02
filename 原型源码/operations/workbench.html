@@ -1,0 +1,120 @@
+<q-layout view="hHh LpR fFf" :container="!standalone" class="refurb-layout">
+  <q-header elevated class="fos-header text-white">
+    <q-toolbar>
+      <q-btn flat round dense icon="menu" :aria-label="t('折叠或展开菜单','Toggle navigation')" :aria-expanded="drawer" @click="drawer=!drawer">
+        <q-tooltip :offset="[15,15]" class="bg-amber text-black shadow-4 fos-tooltip">{{t('折叠 / 展开菜单','Toggle navigation')}}</q-tooltip>
+      </q-btn>
+      <q-toolbar-title shrink class="text-weight-bold fos-app-title" @click="go('home')">MaxDirect OS</q-toolbar-title>
+      <q-space/>
+      <q-btn v-if="boss" flat round dense icon="auto_awesome" data-act="open-assistant" :aria-label="t('智能助手','Smart assistant')" @click="go('assistant')"><q-tooltip>{{t('智能助手','Smart assistant')}}</q-tooltip></q-btn>
+      <q-btn v-if="boss" flat round dense icon="notifications_none" data-act="reminder-bell" :disable="busy" :aria-label="t('未提交提醒','Overdue result reminders')+' · '+overdueRows.length" @click="openReminders"><q-badge v-if="overdueRows.length" floating color="orange-9" data-reminder-count>{{overdueRows.length}}</q-badge><q-tooltip>{{t('未提交提醒','Overdue result reminders')}} · {{reminderSummary}}</q-tooltip></q-btn>
+      <q-btn flat dense no-caps icon="translate" class="fos-language-btn" data-act="lang" :label="lang==='zh'?'EN':'中文'" @click="lang=lang==='zh'?'en':'zh'"><q-tooltip>{{t('Switch to English','切换到中文')}}</q-tooltip></q-btn>
+      <q-btn-dropdown flat no-caps icon="account_circle" class="fos-account-btn" data-act="identity" :label="person(actor)" :disable="busy">
+        <q-list style="min-width:140px">
+          <q-item-label header>{{t('切换身份','Switch identity')}}</q-item-label>
+          <q-item v-for="k in identities" :key="k" clickable v-close-popup :active="actor===k" :data-person="k" @click="changeActor(k)"><q-item-section avatar><q-icon :name="k==='manager'?'manage_accounts':'person'"/></q-item-section><q-item-section>{{person(k)}}</q-item-section></q-item>
+          <template v-if="boss"><q-separator/><q-item v-close-popup clickable data-act="staff-accounts" @click="go('accounts')"><q-item-section avatar><q-icon name="admin_panel_settings"/></q-item-section><q-item-section>{{t('员工账号管理','Employee account management')}}</q-item-section></q-item>
+          <q-item v-if="!clean" v-close-popup clickable data-act="space" @click="switchSpace"><q-item-section avatar><q-icon name="swap_horiz"/></q-item-section><q-item-section>{{which==='demo'?t('切换到业务工作区','Open business workspace'):t('试用示例','Open demo')}}</q-item-section></q-item></template>
+        </q-list>
+      </q-btn-dropdown>
+    </q-toolbar>
+  </q-header>
+  <q-drawer v-model="drawer" show-if-above :width="200" :breakpoint="500" bordered>
+    <q-scroll-area class="fit"><q-list>
+      <q-item v-for="item in navigation" :key="item.key" v-ripple clickable exact :to="item.to" :active="main===item.key" active-class="fos-menu-link" @click="navClick" :data-nav="item.key" :aria-label="item.pending?item.label+' · '+item.pending+' '+t('项待办','pending tasks'):undefined">
+        <q-item-section avatar><q-icon :name="item.icon"/></q-item-section><q-item-section>{{item.label}}</q-item-section>
+        <q-item-section v-if="item.pending" side><q-badge rounded class="fos-work-badge" data-desk-total :data-count="item.pending" aria-hidden="true">{{item.pending>99?'99+':item.pending}}</q-badge></q-item-section>
+      </q-item>
+    </q-list></q-scroll-area>
+  </q-drawer>
+  <q-page-container>
+    <q-banner v-if="error&&!modal&&!activeDevice" role="alert" class="bg-red-1 text-negative q-ma-md">{{error}}</q-banner>
+    <template v-if="page==='home'">{{ FACTORY_HOME }}</template>
+    <q-page v-else class="fos-page">
+      <div v-if="tabs.length" class="q-pa-md q-pb-none">
+        <q-tabs :model-value="page==='work'?station:page" class="text-grey-8 bg-white rounded-borders shadow-1" :outside-arrows="workStyleTabs" active-color="primary" indicator-color="primary" align="left" no-caps>
+          <q-route-tab v-for="tab in tabs" :key="tab.key" :name="tab.key" :icon="tab.icon" :label="tab.label" :to="tab.to" :data-page="tab.key" :data-stage="tab.key" :class="{'fos-work-tab':workStyleTabs}" :aria-label="tab.ariaLabel">
+            <q-badge v-if="tab.pending" floating rounded class="fos-work-badge" :data-work-pending="tab.work?tab.key:undefined" :data-desk-pending="main==='desk'?tab.key:undefined" :data-count="tab.pending" aria-hidden="true">{{tab.pending>99?'99+':tab.pending}}</q-badge>
+            <q-tooltip v-if="tab.pending">{{tab.ariaLabel}}</q-tooltip>
+          </q-route-tab>
+        </q-tabs>
+      </div>
+      <div class="q-pa-md">
+      {{ API_SETTINGS }}
+      {{ TEST_DATA }}
+      {{ ASSISTANT }}
+      <template v-if="page==='accounts'&&boss">
+        <div class="row items-center q-gutter-sm q-mb-md"><q-icon name="manage_accounts" size="32px" color="primary"/><h1 class="text-h5 q-my-none">{{t('员工账号','Employee accounts')}}</h1><q-space/>
+          <q-btn outline no-caps color="primary" icon="schedule" data-act="work-calendar" :label="t('工作时间设置','Work schedule')" @click="openWorkCalendar"/>
+          <q-btn outline no-caps color="primary" icon="notifications_none" data-act="account-reminders" :label="t('未提交提醒','Result reminders')" @click="openReminders"><q-badge v-if="overdueRows.length" color="orange-9" class="q-ml-sm">{{overdueRows.length}}</q-badge></q-btn>
+          <q-btn push color="primary" icon="person_add" data-act="new-employee" :disable="busy" :label="t('创建员工账号','Create employee account')" @click="openEmployee()"/>
+        </div>
+        <div class="q-mb-md" data-period-scope="accounts">{{ STAFF_PERIOD }}</div>
+        <q-banner v-if="!currentWorkRule" dense class="bg-orange-1 q-mb-md" data-calendar-notice>{{workRuleSummary(null)}} {{t('请由老板设置并保存实际作息。','The owner should configure and save the actual schedule.')}}</q-banner>
+        <div v-else class="text-caption text-grey-7 q-mb-md" data-calendar-summary>{{t('当前默认作息','Current default schedule')}} · {{workRuleSummary(currentWorkRule)}}</div>
+        <div class="row items-center q-gutter-md q-mb-md">
+          <q-space/>
+          <q-btn-toggle v-model="accountStatus" :options="accountOptions" no-caps unelevated toggle-color="primary" color="white" text-color="primary"/>
+          <q-input v-model="query" dense outlined rounded clearable data-field="account-search" :placeholder="t('姓名 / 账号名','Name / account')" @clear="query=''"><template #append><q-icon name="search"/></template></q-input>
+        </div>
+        <template v-if="staffRange">
+        <div class="bi-metrics q-mb-md" data-report="account-overview">
+          <q-card v-for="metric in accountMetrics" :key="metric.key" flat bordered class="bi-metric"><q-card-section class="bi-metric-value" :data-account-metric="metric.key"><span class="text-caption text-grey-8">{{metric.label}}</span><b>{{metric.value}}</b></q-card-section></q-card>
+        </div>
+        <div class="text-caption text-grey-7 q-mb-sm">{{t('按当前筛选的员工汇总。首台从领取开始，后续按上一台提交时间连续计时，排队设备不重复计时。工作时间规则生效后自动扣除休息。每次工序提交计为一台次。','Totals cover the filtered employees. The first task starts at claim; subsequent tasks start at the previous submission. Queued devices do not add duplicate time. Effective schedules exclude rest. Each submission counts as one operation.')}}</div>
+        <q-banner v-if="accountTotals.missing" dense class="bg-orange-1 q-mb-sm">{{t('部分历史任务缺少领取时间，请在工作详情中核对。','Some historical tasks lack claim times. Review the employee work details.')}}</q-banner>
+        <q-table flat bordered data-table="accounts" :rows="accountRows" :columns="accountColumns" row-key="id" :rows-per-page-options="[10,25,50]" :no-data-label="t('暂无匹配账号','No matching accounts')" class="fos-warehouses-table">
+          <template #body-cell-name="p"><q-td :props="p"><q-btn flat dense no-caps color="primary" :label="person(p.row.id)" :data-employee-detail="p.row.id" @click="staffDetail(p.row.id)"/><div class="text-caption text-grey-7">{{p.row.username}}</div></q-td></template>
+          <template #body-cell-hours="p"><q-td :props="p">{{p.row.stats.hours.toFixed(2)}} h</q-td></template>
+          <template #body-cell-done="p"><q-td :props="p"><q-btn flat dense color="primary" :label="p.row.stats.done.length" :data-employee-done="p.row.id" @click="staffDetail(p.row.id,'done')"/></q-td></template>
+          <template #body-cell-pending="p"><q-td :props="p"><q-btn flat dense :color="p.row.stats.pending?'warning':'grey-7'" :label="p.row.stats.pending" :data-employee-pending="p.row.id" @click="staffDetail(p.row.id,'pending')"/></q-td></template>
+          <template #body-cell-actions="p"><q-td :props="p">
+            <q-btn flat dense color="primary" icon="assessment" :data-employee-work="p.row.id" :label="t('工作详情','Work details')" @click="staffDetail(p.row.id)"/>
+            <template v-if="!p.row.deletedAt">
+              <q-btn flat dense color="primary" icon="edit" :data-edit-employee="p.row.id" :disable="busy" :label="t('编辑','Edit')" @click="openEmployee(p.row)"/>
+              <q-btn flat dense color="negative" icon="delete" :data-delete-employee="p.row.id" :disable="busy" :label="t('删除','Delete')" @click="askDeleteEmployee(p.row)"/>
+            </template>
+          </q-td></template>
+        </q-table>
+        </template>
+      </template>
+      <div v-if="page==='deskOverdue'&&boss" class="q-gutter-y-md">{{ REMINDER_LIST }}</div>
+      <q-card v-if="page==='deskHandoffs'&&boss" flat bordered><q-card-section class="row items-center justify-between"><div class="text-subtitle1">{{t('最近交接','Recent handoffs')}}</div><q-btn flat dense no-caps icon="refresh" :loading="refreshing" :label="t('刷新','Refresh')" @click="refresh"/></q-card-section><q-separator/><q-list separator><q-item v-for="(r,i) in recent" :key="i" clickable v-ripple @click="trace(r.u.n)"><q-item-section avatar><q-icon :name="r.u.type==='desktop'?'desktop_windows':'laptop_mac'"/></q-item-section><q-item-section><q-item-label>{{M.code(r.u.n)}} · {{r.u.model}}</q-item-label><q-item-label caption>{{desc(r.h)}} · {{person(r.h.by)}}</q-item-label></q-item-section><q-item-section side>{{time(r.h.at)}}</q-item-section></q-item><q-item v-if="!recent.length"><q-item-section>{{t('暂无交接记录','No handoffs yet')}}</q-item-section></q-item></q-list></q-card>
+      <template v-if="['warehouses','receipts','work','ready'].includes(listPage)">
+        <q-btn-toggle v-if="page==='warehouses'" v-model="warehouseKind" :options="warehouseKinds" spread no-caps unelevated toggle-color="primary" color="white" text-color="primary" class="q-mb-md" style="max-width:420px"/>
+        <div class="row items-center q-gutter-sm q-mb-md">
+          <q-btn-group push>
+            <q-btn v-if="page==='warehouses'||listPage==='receipts'" push color="primary" icon="add" :label="page==='desk'?t('新建收货单','New receipt'):t('新增','Add')" :data-act="listPage==='receipts'?'new-receipt':'new-warehouse'" @click="listPage==='receipts'?openReceipt():openWarehouse()">
+              <q-tooltip class="bg-amber text-black shadow-4 fos-tooltip">{{listPage==='receipts'?t('新增收货单','New receipt'):t('新增仓库','New warehouse')}}</q-tooltip>
+            </q-btn>
+            <q-btn v-if="page==='receipts'&&boss" push icon="upload_file" data-act="import-manifest" :disable="busy" :label="t('导入卖家清单','Import seller manifest')" @click="manifest.open"/>
+            <q-btn v-if="page==='ready'&&boss" push color="primary" icon="outbox" data-act="sell" :disable="!chosen.length||busy" :label="t('线上 / 线下出库','Online / offline sale')" @click="openSale"/>
+            <template v-if="listPage==='work'&&level(station)==='edit'"><q-btn v-if="!ownerDecision" push color="primary" icon="assignment_ind" :label="t('领取设备','Claim device')" :disable="!claimable||busy" data-act="claim" @click="claimSelected"/>
+            <q-btn push :color="ownerDecision||station==='clean'?'primary':undefined" icon="fact_check" :label="station==='clean'?t('完成翻新并入待售仓','Finish and move to ready stock'):ownerDecision?t('处理待办','Review selection'):t('登记结果','Record results')" :disable="!actionable||busy" data-act="work-form" @click="openWork"/></template>
+            <q-btn push icon="refresh" :label="t('刷新','Refresh')" :loading="refreshing" @click="refresh"><q-tooltip class="bg-amber text-black shadow-4 fos-tooltip">{{t('重新加载列表','Reload list')}}</q-tooltip></q-btn>
+          </q-btn-group>
+          <q-btn v-if="page==='ready'&&boss" flat no-caps color="primary" icon="insights" :label="t('查看销售营收','View sales revenue')" @click="go('revenue')"/>
+          <q-btn v-if="page==='warehouses'" flat no-caps icon="settings" :label="t('工位用仓与时区','Station warehouses & time zone')" @click="openSettings('settings')"/>
+          <q-btn v-if="page==='warehouses'&&boss" flat no-caps color="primary" icon="outbox" data-act="open-ready-sales" :label="t('待售库存与出库','Ready stock & sales')" @click="go('ready')"/>
+          <q-space/>
+          <q-select v-if="page==='receipts'" v-model="receiptStatus" :options="receiptStatuses" emit-value map-options dense outlined :label="t('单据状态','Receipt status')" style="width:120px"/>
+          <q-select v-if="listPage==='work'" v-model="queue" :options="queueOptions" emit-value map-options dense outlined :label="t('领取状态','Claim status')" style="width:130px"/>
+          <q-input v-model="query" dense outlined rounded debounce="300" :placeholder="page==='warehouses'?t('编码 / 名称','Code / name'):listPage==='receipts'?t('批次 / 卖家 / 设备号','Batch / seller / asset'):t('设备号 / 批次 / 型号','Asset / batch / model')" style="width:220px"><template #append><q-icon name="search"/></template></q-input>
+        </div>
+        <q-table :key="page+station" :rows="tableRows" :columns="tableColumns" row-key="key" flat bordered :loading="busy&&!connected" :pagination="{rowsPerPage:0}" hide-pagination :no-data-label="t('暂无匹配记录','No matching records')" class="fos-warehouses-table">
+          <template #header-cell-select="p"><q-th :props="p"><q-checkbox dense :model-value="visible.length>0&&chosen.length===visible.length" :aria-label="t('全选','Select all')" @update:model-value="toggleAll"/></q-th></template>
+          <template #body-cell-select="p"><q-td :props="p"><q-checkbox dense v-model="selection" :val="p.row.n" :data-select="p.row.n" :aria-label="M.code(p.row.n)"/></q-td></template>
+          <template #body-cell-code="p"><q-td :props="p"><q-btn flat dense no-caps color="primary" class="text-weight-medium" :label="p.value" @click="openTableRow(p.row)"><q-tooltip class="bg-amber text-black shadow-4 fos-tooltip">{{t('查看详情','View details')}}</q-tooltip></q-btn></q-td></template>
+          <template #body-cell-equipment="p"><q-td :props="p">{{p.value}}<div class="text-caption text-grey-7">{{summary(p.row)}}</div></q-td></template>
+          <template #body-cell-state="p"><q-td :props="p"><q-badge :color="p.row.posted?'positive':'grey-6'">{{p.value}}</q-badge></q-td></template>
+          <template #body-cell-stock="p"><q-td :props="p"><q-btn flat dense no-caps color="primary" :label="p.value" @click="list(whName(p.row.id),warehouseStock(p.row.id))"/></q-td></template>
+          <template #body-cell-edit="p"><q-td :props="p"><q-btn flat dense round size="sm" icon="edit" :aria-label="t('编辑','Edit')" @click="openWarehouse(p.row)"><q-tooltip class="bg-amber text-black shadow-4 fos-tooltip">{{t('编辑','Edit')}}</q-tooltip></q-btn></q-td></template>
+        </q-table>
+        <div class="row items-center justify-end q-gutter-md q-mt-md"><div class="text-body2 text-grey-7">{{t('共','Total')}} {{allRows.length}} {{t('条','records')}}</div><q-select v-model="pageSize" :options="[20,50,100]" dense outlined :label="t('每页','Per page')" style="width:90px"/><q-pagination v-model="pageNumber" :max="maxPage" :max-pages="6" boundary-numbers direction-links/></div>
+      </template>
+      {{ REPORTS }}
+      </div>
+    </q-page>
+  </q-page-container>
+  {{ DIALOGS }}
+</q-layout>

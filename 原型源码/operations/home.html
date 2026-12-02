@@ -1,0 +1,42 @@
+
+  <!-- 模块导航页：开放状态与侧边栏一致，不展示虚构业务数据。 -->
+  <q-page class="fos-page q-pa-md">
+    <div class="column q-gutter-md fos-workbench">
+      <q-card flat bordered>
+        <q-card-section>
+          <h1 class="text-h5 text-weight-medium q-my-none">{{ translate("欢迎使用 NONWOVEN Factory OS") }}</h1>
+          <div class="text-body2 text-grey-7 q-mt-sm"> {{ translate("从下方选择模块，或使用侧边菜单进入。标注“待开发”的模块暂未开放。") }} </div>
+        </q-card-section>
+      </q-card>
+
+      <section class="fos-module-grid q-mt-md" :aria-label="translate('模块导航')">
+        <template v-for="item in moduleItems" :key="item.key">
+          <router-link
+            v-if="item.routeName"
+            :to="{ name: item.routeName, params: item.params ?? {} }"
+            class="fos-entry-link"
+          >
+            <q-card flat bordered class="fos-entry-card">
+              <q-card-section class="row items-center no-wrap">
+                <q-icon :name="item.icon" size="40px" color="primary" class="q-mr-md" />
+                <div class="fos-entry-content">
+                  <h2 class="text-subtitle1 text-weight-medium q-my-none">{{ translate(item.label) }}</h2>
+                  <div class="text-body2 text-grey-7">{{ translate(item.description) }}</div>
+                </div>
+                <q-icon name="chevron_right" size="28px" color="grey-6" class="q-ml-sm" />
+              </q-card-section>
+            </q-card>
+          </router-link>
+          <q-card v-else flat bordered class="fos-entry-card fos-entry-disabled" aria-disabled="true">
+            <q-card-section class="row items-center no-wrap">
+              <q-icon :name="item.icon" size="40px" color="grey-6" class="q-mr-md" />
+              <div class="fos-entry-content">
+                <h2 class="text-subtitle1 text-weight-medium q-my-none">{{ translate(item.label) }}</h2>
+              </div>
+              <q-badge color="grey-3" text-color="grey-8" :label="translate('待开发')" class="q-ml-sm" />
+            </q-card-section>
+          </q-card>
+        </template>
+      </section>
+    </div>
+  </q-page>

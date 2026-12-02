@@ -1,0 +1,100 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {exampleState} from './data.mjs';
+import {saveReceipt,receipt,batchDraft,emptyState} from './model.mjs';
+import {cents} from './pricing.mjs';
+import {saleEntry,confirmSale,revenueReport} from './sales.mjs';
+import {warehouseReport} from './report-data.mjs';
+
+const at = '2026-11-30T13:15:00.000Z'; // December 1 at the site in Sydney
+const owner = 'manager';
+const makeState = () => exampleState(at);
+const ready = state => state.units.find(u => u.stage === 'ready');
+const sell = (unit, price, channel='online') => ({...saleEntry(unit), price, channel});
+
+test('batch quantity and total suffice, allocated costs reconcile to the cent', () => {
+  const s=makeState(),draft=receipt(s,at);
+  for(const [quantity,total] of [[0,100],[1.5,100],[1,''],[2,-1],[2,'0.111']]){
+    assert.throws(()=>saveReceipt(s,owner,{...draft,quantity,total},true,at));
+    assert.equal(s.units.length,9);
+  }
+  assert.throws(()=>saveReceipt(s,'zhou',{...draft,quantity:3,total:100},true,at));
+  Object.assign(draft,{quantity:3,total:'100.00'});
+  saveReceipt(s,owner,draft,true,at);
+  const units=s.units.filter(u=>u.receipt===draft.id);
+  assert.deepEqual(units.map(u=>cents(u.unitPrice)),[3334,3333,3333]);
+  assert.ok(units.every(u=>u.stage==='inspect'&&u.costBasis==='batch'));
+  assert.throws(()=>saveReceipt(s,owner,draft,true,at));
+  assert.equal(batchDraft({total:'',lines:[{actual:2,unitPrice:10}]}).total,'20.00');
+  const fresh=emptyState(),first=receipt(fresh,at);
+  saveReceipt(fresh,owner,{...first,quantity:2,total:'0.00'},true,at);
+  assert.equal(fresh.warehouses.length,1);
+  assert.ok(fresh.units.every(u=>u.unitPrice==='0.00'&&u.wh===fresh.routes.inspect));
+  assert.equal(cents('0'), 0);
+  for (const amount of [null, '', ' ', '-1', '1.234', '1e3', Infinity]) assert.equal(cents(amount),null);
+});
+
+test('only the owner can dispatch ready stock and a failed multi-unit sale commits nothing', () => {
+  const s = makeState(), u = ready(s), entry = sell(u, '300');
+  const other = s.units.find(x=>x.n!==u.n);
+  const snapshot = structuredClone(s);
+  for (const [actor, entries] of [
+    ['zhou',[entry]], [owner,[]], [owner,[entry,entry]], [owner,[entry,sell(other,400)]],
+    [owner,[{...entry, revision:entry.revision - 1}]], [owner,[{...entry,price:''}]],
+    [owner,[{...entry,channel:''}]], [owner,[{...entry,channel:'both'}]]
+  ]) {
+    assert.throws(() => confirmSale(s, actor, entries, at));
+    assert.deepEqual(s, snapshot);
+  }
+});
+
+test('sales fix cost at dispatch, leave stock, and cannot be counted twice', () => {
+  const s = makeState(), u = ready(s);
+  const entry = {...sell(u,'180.55'),purchase:'99.99'};
+  assert.equal(revenueReport(s.units).rows.length,0);
+  confirmSale(s,owner,[entry],at);
+  assert.equal(u.stage,'sold');
+  assert.equal(u.wh,'');
+  assert.equal(u.sale.day,'2026-12-01');
+  assert.equal(u.sale.channel,'online');
+  assert.equal(u.history.at(-1).channel,'online');
+  assert.equal(u.history.at(-1).wh,'stock');
+  assert.throws(()=>confirmSale(s,owner,[entry],at));
+  assert.equal(u.history.filter(h=>h.kind==='sale').length,1);
+  assert.equal(warehouseReport(s.units,s.warehouses).total,8);
+  assert.equal(revenueReport(s.units,'2026-11').rows.length,0);
+  u.unitPrice = 500; // The ledger uses the recorded cost even if master data changes later.
+  const totals = revenueReport(s.units,'2026-12');
+  assert.deepEqual([totals.proceeds,totals.cost,totals.spread],[18055,30444,-12389]);
+});
+
+test('online and offline dispatch reduce stock once and reports filter by recorded channel',()=>{
+  const s=makeState(),first=ready(s),second=s.units.find(u=>u.n!==first.n);
+  second.stage='ready';second.wh='stock';
+  const entries=[sell(first,'500','online'),sell(second,'400','offline')];
+  const before=structuredClone(s);
+  assert.throws(()=>confirmSale(s,owner,[entries[0],{...entries[1],channel:''}],at));assert.deepEqual(s,before);
+  confirmSale(s,owner,entries,at);
+  assert.equal(warehouseReport(s.units,s.warehouses).total,7);
+  assert.deepEqual([first.stage,second.stage],['sold','sold']);assert.deepEqual([first.wh,second.wh],['','']);
+  assert.equal(revenueReport(s.units,'2026-12','online').proceeds,50000);assert.equal(revenueReport(s.units,'2026-12','offline').proceeds,40000);
+  assert.equal(revenueReport(s.units,'2026-12','all').proceeds,90000);
+  assert.equal(second.history.at(-1).channel,'offline');
+  const sold=structuredClone(s);assert.throws(()=>confirmSale(s,owner,[{...entries[0],revision:first.revision,channel:'offline'}],at));assert.deepEqual(s,sold);
+  delete first.sale.channel;const historical=structuredClone(s);
+  assert.equal(revenueReport(s.units,'','unknown').rows.length,1);assert.equal(revenueReport(s.units,'','online').rows.length,0);
+  assert.equal(revenueReport(s.units).rows.length,2);assert.deepEqual(s,historical);
+});
+
+test('multiple selling prices and missing historical costs are recorded per device', () => {
+  const s = makeState(), first = ready(s), second = s.units.find(u=>u.n!==first.n);
+  second.stage='ready';second.wh='stock';delete second.unitPrice;
+  const entries=[sell(first,'450.25'),sell(second,'100.50')];
+  assert.throws(()=>confirmSale(s,owner,entries,at),/补录/);
+  assert.equal(first.stage,'ready');
+  entries[1].purchase='0.00';
+  confirmSale(s,owner,entries,at);
+  assert.equal(cents(second.unitPrice),0);
+  const totals=revenueReport(s.units);
+  assert.deepEqual([totals.rows.length,totals.proceeds,totals.cost,totals.spread],[2,55075,30444,24631]);
+});

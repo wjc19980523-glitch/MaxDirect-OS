@@ -1,0 +1,47 @@
+<template v-if="modal==='timeCorrection'&&boss&&correctionRecord">
+  <div><div class="text-subtitle1">{{person(correctionRecord.by)}} · {{M.code(correctionRecord.n)}} · {{stage(correctionRecord.from)}}</div><div class="text-caption text-grey-7">{{form.zone}} · {{taskStatus(correctionRecord)}}</div></div>
+  <q-banner dense class="bg-blue-1">{{t('选择仅修正本台，或将下一台的计时起点同步调整到实际结束时刻。原始领取、提交记录保留，所有工时仍扣除休息；尚未提交的结果仍需补交。','Correct this task only, or also start the next task at its actual end. Original claims and submissions are retained, and rest is still excluded. Missing results must still be submitted.')}}</q-banner>
+  <div class="row q-col-gutter-md">
+    <div class="col-12 col-sm-6"><div class="text-caption text-grey-7">{{t('原始领取时间','Original claim time')}}</div><div>{{correctionStamp(correctionRecord.start)}}</div></div>
+    <div class="col-12 col-sm-6"><div class="text-caption text-grey-7">{{t('原始提交 / 退回时间','Original submission / release')}}</div><div>{{correctionRecord.end?correctionStamp(correctionRecord.end):t('尚未提交','Not submitted')}}</div></div>
+    <div class="col-12"><div class="text-caption text-grey-7">{{t('本台计时开始','Task timing starts')}}</div><div>{{correctionRecord.timingStart?correctionStamp(correctionRecord.timingStart):t('尚在排队，没有分配工时','Queued; no task time allocated')}}</div></div>
+  </div>
+  <q-btn-toggle v-if="correctionRecord.adjustedEnd" v-model="form.mode" @update:model-value="error=''" :options="correctionModes" no-caps unelevated toggle-color="primary" color="white" text-color="primary" data-control="correction-mode" class="refurb-view-toggle"/>
+  <template v-if="form.mode==='set'">
+    <div><div class="text-subtitle2 q-mb-sm">{{t('修正范围','Correction scope')}}</div><q-btn-toggle v-model="form.scope" @update:model-value="error=''" :options="correctionScopes" no-caps unelevated toggle-color="primary" color="white" text-color="primary" data-control="correction-scope" class="refurb-view-toggle"/></div>
+    <div v-if="correctionLink.error" class="text-caption text-grey-7" data-link-unavailable>{{correctionLink.error}}</div>
+    <q-banner v-else-if="form.scope==='next'" dense class="bg-blue-1" data-link-targets>
+      <div>{{t('下一段作业','Next work segment')}} · <span v-for="(r,i) in correctionLink.next" :key="r.id">{{i?' / ':''}}{{M.code(r.n)}} · {{stage(r.from)}}</span></div>
+      <div v-if="correctionLink.next.length>1" class="text-caption">{{t('下一段为多台一起提交，将按原有分摊规则同步调整，并逐台留记录。','The next segment was submitted as a batch. All shares are adjusted and audited per device.')}}</div>
+      <div v-if="correctionLink.next.some(r=>r.status==='active')" class="text-caption">{{t('下一台尚未提交，暂按当前顺序归属；后续按实际提交顺序结算，保存时的工时快照会保留。','The next task is unsubmitted and provisionally assigned. Actual submissions settle allocation; the saved snapshot remains in history.')}}</div>
+    </q-banner>
+    <q-banner v-if="form.scope==='single'&&correctionRecord.linkNext" dense class="bg-orange-1">{{t('本台之前已有联动。改为仅修正本台会撤销该联动，请核对下方下一台的起点和工时变化。','This task already has a linked handoff. Selecting this task only reverses that link. Review the next task’s changes below.')}}</q-banner>
+  </template>
+  <q-input v-if="form.mode==='set'" v-model="form.end" @update:model-value="correctionEndChanged" type="datetime-local" step="1" dense outlined data-field="correction-end" :label="t('实际结束日期和时间','Actual end date and time')"/>
+  <q-banner v-else dense class="bg-orange-1">{{t('恢复原始计时会同时撤销本台已有的下一台联动。下方会列出所有受影响的设备，仍扣除休息，并追加恢复记录。','Restoring also reverses this task’s linked handoff. All affected devices are previewed below, rest is excluded, and reversal records are appended.')}}</q-banner>
+  <q-select v-if="form.mode==='set'&&correctionOccurrences.length>1" v-model="form.endOccurrence" :options="correctionOccurrences" emit-value map-options dense outlined data-field="correction-occurrence" :label="t('夏令时回拨：请选择这一次时刻','Clock rollback: select the occurrence')" :hint="t('当天这个钟表时间会出现两次，请根据当时的实际情况选择。','This clock time occurs twice that day. Select the intended occurrence.')" @update:model-value="error=''"/>
+  <q-input v-model="form.reason" @update:model-value="error=''" type="textarea" autogrow dense outlined data-field="correction-reason" :label="t('修改原因（必填）','Reason (required)')" :placeholder="t('例如：实际 15:00 已完成，忘记提交结果','For example: finished at 15:00 but forgot to submit')"/>
+  <q-banner v-if="correctionPreview?.error" dense class="bg-orange-1" data-correction-error>{{correctionPreview.error}}</q-banner>
+  <div v-else-if="correctionPreview" class="row q-col-gutter-x-md" data-correction-preview>
+    <div class="col-6"><q-card flat bordered><q-card-section class="bi-metric-value"><span>{{t('本台修正前','This task before')}}</span><b data-correction-before>{{durationText(correctionPreview.beforeMs)}}</b></q-card-section></q-card></div>
+    <div class="col-6"><q-card flat bordered><q-card-section class="bi-metric-value"><span>{{t('本台修正后','This task after')}}</span><b data-correction-after>{{durationText(correctionPreview.afterMs)}}</b></q-card-section></q-card></div>
+    <div v-for="r in correctionPreview.linkedChanges" :key="r.taskId" class="col-12 q-mt-md" :data-linked-preview="r.taskId"><q-card flat bordered><q-card-section>
+      <div class="text-subtitle2 q-mb-sm">{{t('联动设备','Linked device')}} · {{M.code(r.n)}} · {{stage(r.stage)}}<span v-if="r.provisional" class="text-caption text-grey-7"> · {{t('尚未提交，暂定归属','Unsubmitted, provisional')}}</span></div>
+      <div class="row q-col-gutter-md"><div class="col-12 col-sm-6"><div class="text-caption text-grey-7">{{t('修改前起点 / 工时','Previous start / hours')}}</div><div>{{r.beforeStart?correctionStamp(r.beforeStart):t('尚未计时','Not started')}}</div><b :data-linked-before="r.taskId">{{durationText(r.beforeMs)}}</b></div><div class="col-12 col-sm-6"><div class="text-caption text-grey-7">{{t('修改后起点 / 工时','New start / hours')}}</div><div class="text-primary">{{r.afterStart?correctionStamp(r.afterStart):t('尚未计时','Not started')}}</div><b class="text-primary" :data-linked-after="r.taskId">{{durationText(r.afterMs)}}</b></div></div>
+    </q-card-section></q-card></div>
+  </div>
+  <div class="text-caption text-grey-7">{{t('预览与修改记录均为扣除休息后的有效工时，保存时会同时写入本台和联动设备的记录。完成量仍按原始提交日期统计。','Preview and audit values exclude rest. Saving writes both the source and linked device records together. Completions remain on their original submission dates.')}}</div>
+  <q-separator/>
+  <div class="text-subtitle1">{{t('修改记录','Correction history')}} · {{correctionRecord.corrections?.length||0}}</div>
+  <q-list v-if="correctionRecord.corrections?.length" bordered separator data-list="time-corrections">
+    <q-item v-for="c in [...correctionRecord.corrections].reverse()" :key="c.id" :data-correction="c.id"><q-item-section>
+      <q-item-label>{{c.kind==='linkedStart'?t('联动调整起点','Linked start change'):c.mode==='restore'?t('恢复原始计时','Restored original timing'):c.scope==='next'?t('修正本台并联动下一台','Corrected with next-task handoff'):t('仅修正本台','Corrected this task only')}} · {{person(c.by)}} · {{correctionStamp(c.at)}}</q-item-label>
+      <template v-if="c.kind==='linkedStart'"><q-item-label caption>{{t('起点变化','Start change')}} · {{c.beforeStart?correctionStamp(c.beforeStart):t('尚未计时','Not started')}} → {{c.afterStart?correctionStamp(c.afterStart):t('尚未计时','Not started')}}</q-item-label><q-btn flat dense no-caps color="primary" :data-linked-source="c.sourceTaskId" :label="t('查看关联修正','View source correction')+' · '+M.code(c.sourceN)" @click="openLinkedCorrection(c)"/></template>
+      <template v-else><q-item-label caption>{{t('原计时截止','Previous cutoff')}} · {{c.beforeEnd?correctionStamp(c.beforeEnd):t('未截止，当时计至 ','No cutoff; then counted to ')+correctionStamp(c.at)}}</q-item-label><q-item-label caption>{{t('新计时截止','New cutoff')}} · {{c.afterEnd?correctionStamp(c.afterEnd):t('恢复自动计时','Automatic timing resumed')}}</q-item-label></template>
+      <q-item-label caption>{{t('保存时计入工时','Counted time when saved')}} · {{durationText(c.beforeMs)}} → {{durationText(c.afterMs)}}</q-item-label>
+      <q-item-label v-for="r in c.linkedChanges||[]" :key="r.taskId" caption>{{M.code(r.n)}} · {{t('起点','Start')}} {{r.beforeStart?correctionStamp(r.beforeStart):t('尚未计时','Not started')}} → {{r.afterStart?correctionStamp(r.afterStart):t('尚未计时','Not started')}} · {{t('工时','Time')}} {{durationText(r.beforeMs)}} → {{durationText(r.afterMs)}}<span v-if="r.provisional"> · {{t('保存时暂定归属','Provisional when saved')}}</span></q-item-label>
+      <q-item-label class="correction-reason">{{t('原因','Reason')}} · {{c.reason}}</q-item-label>
+    </q-item-section></q-item>
+  </q-list>
+  <div v-else class="text-caption text-grey-7">{{t('暂无修改记录，保存后会记录修改人、时间、前后值和原因。','No corrections yet. Saving records the operator, timestamp, before/after values and reason.')}}</div>
+</template>

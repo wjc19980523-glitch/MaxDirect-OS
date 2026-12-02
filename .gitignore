@@ -1,0 +1,29 @@
+node_modules/
+.env
+.env.*
+*.env
+!*.env.example
+gemini-settings.json
+openai-settings.json
+ai-provider.json
+recovery.json
+*.log
+.DS_Store
+Thumbs.db
+
+# Local QA output and previous deliveries
+/outputs/
+/交付/2026-11-*/
+/交付/2026-12-01/
+/二手电脑*.html
+/二手电脑*.zip
+/二手电脑*.jpg
+
+# Standalone experiments predating the current operations workbench
+/原型源码/permissions.js
+/原型源码/repository.js
+/原型源码/style.css
+/原型源码/template.html
+/原型源码/ui.js
+/原型源码/warehouses.js
+/原型源码/workflow.js

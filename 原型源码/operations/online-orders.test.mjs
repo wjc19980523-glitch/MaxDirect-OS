@@ -1,0 +1,94 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {parseOrders,prepareOrders,orderPlan,postOrders,orderHeader,orderFileKind,attachmentSheetIndex} from './online-orders.mjs';
+import {revenueReport} from './sales.mjs';
+
+const at='2026-12-02T12:10:00+11:00';
+const unit=n=>({n,revision:1,stage:'ready',wh:'stock',history:[],brand:'Dell',model:'5420',spec:{ram:'16GB'},serial:'00'+n,unitPrice:'100.00'});
+const state=()=>({units:[1,2,3,4].map(unit),zone:'Australia/Sydney'});
+const header=['订单号','设备编号','型号','数量','成交单价','订单状态'];
+const read=(s,lines)=>prepareOrders(s,parseOrders([header,...lines]));
+test('different orders for the same model allocate interchangeable devices after reserving explicit assets; retry never sells another unit',()=>{
+  const s=state(),lines=[['#001','','Dell 5420','2','250.50','已付款'],['#002','AU-1001','','1','260','已完成'],['#003','','5420','1','250','已取消']];
+  const rows=read(s,lines);
+  assert.deepEqual(rows.map(r=>r.selected),[[2,3],[1],[]]);
+  assert.equal(rows[2].reason,'excluded');
+  const plan=orderPlan(s,rows,false);assert.equal(plan.errors.size,0);
+  postOrders(s,'manager',plan.entries,'orders.csv',at);
+  assert.equal(s.units.filter(u=>u.stage==='ready').length,1);
+  const report=revenueReport(s.units,'','online');assert.equal(report.proceeds,76100);
+  assert.equal(s.units[1].sale.orderRef,'#001');assert.equal(s.units[1].history.at(-1).orderRef,'#001');
+  const snapshot=structuredClone(s);
+  assert.throws(()=>postOrders(s,'manager',plan.entries,'another.csv',at),/已登记/);
+  assert.deepEqual(s,snapshot);
+  assert.deepEqual(read(s,lines).map(r=>r.reason),['posted','posted','excluded']);
+});
+test('mixed configurations require selection; serials outside ready stock cannot match a different device',()=>{
+  const s=state();s.units[1].spec.ram='32GB';s.units[2].stage='repair';
+  const rows=prepareOrders(s,parseOrders([['Order number','SKU','Model','Quantity','Unit Price (AUD)','Financial Status'],
+    ['1','','5420','1','10.00','paid'],['2','003','5420','1','10.00','paid']]));
+  assert.deepEqual(rows[0].selected,[]);assert.deepEqual(rows[1].options,[]);
+  rows[0].selected=[1];rows[1].defer=true;
+  assert.equal(orderPlan(s,rows,false).errors.size,0);
+  rows[1].defer=false;rows[1].selected=[2];assert.equal(orderPlan(s,rows,false).errors.get(3),'stock');
+});
+test('Shopify multi-line order, full and partial refunds, pending payment, missing status, currency and leading zero serials',()=>{
+  const s=state(),head=['Name','Lineitem sku','Lineitem name','Lineitem quantity','Lineitem price','Currency','Financial Status','Fulfillment Status','Refunded Amount','Cancelled at','Lineitem discount'];
+  function line(id,sku,payment,refund='',currency='AUD',cancelled=''){return [id,sku,'5420','1','210.00',currency,payment,'unfulfilled',refund,cancelled,'10.00'];}
+  assert.equal(orderHeader([['Export'],head]),1);
+  const rows=prepareOrders(s,parseOrders([head,line('#01','001','paid'),line('#01','002',''),line('#02','003','paid','20.00'),line('#03','004','pending'),line('#04','004','','','USD'),line('#05','004','paid','','AUD','2026-12-01')]));
+  assert.deepEqual(rows.map(r=>r.reason),[null,null,'excluded','review',null,'excluded']);
+  assert.deepEqual(rows.slice(0,2).map(r=>[r.selected,r.price,r.verifyStatus]),[[[1],'200.00',false],[[2],'200.00',false]]);
+  assert.equal(rows[4].price,'');assert.equal(rows[4].verifyStatus,true);
+  assert.equal(orderPlan(s,rows,false).errors.get(6),'status');rows[4].price='199.00';
+  assert.equal(orderPlan(s,rows,true).errors.size,0);
+});
+test('repeated indistinguishable lines are flagged, stale or unauthorized transactions leave all devices unchanged',()=>{
+  const s=state(),row=['a','','5420','1','10','已成交'];
+  assert.deepEqual(read(s,[row,row]).map(r=>r.reason),['duplicate','duplicate']);
+  const lines=read(s,[['A','AU-1001','','1','10','已付款'],['B','AU-1002','','1','20','已付款']]);
+  const {entries}=orderPlan(s,lines,false);
+  assert.throws(()=>postOrders(s,'zhou',entries,'x',at));
+  s.units[1].revision++;const before=structuredClone(s);
+  assert.throws(()=>postOrders(s,'manager',entries,'x',at),/库存/);assert.deepEqual(s,before);
+});
+test('unrecognized exports, missing price/cost and inconsistent duplicate selections stay open for review',()=>{
+  assert.throws(()=>parseOrders([['seller','model','purchase price'],['x','5420','20']]),/表头/);
+  const s=state();delete s.units[0].unitPrice;
+  const rows=read(s,[['001','AU-1001','','1','','已付款'],['002','AU-1001','','1','15','已付款']]);
+  assert.equal(orderPlan(s,rows,false).errors.get(2),'cost');rows[0].price='0';
+  rows[1].selected=[1];assert.equal(orderPlan(s,rows,false,{1:'50'}).errors.get(3),'stock');
+  rows[1].defer=true;assert.equal(orderPlan(s,rows,false,{1:'50'}).errors.size,0);
+});
+
+test('purchase and ambiguous exports stay separate from positively identified online sales',()=>{
+  assert.equal(orderFileKind([['订单号','供应商','型号','数量','采购单价']]),'receipt');
+  assert.equal(orderFileKind([['Order Number','SKU','Quantity','Unit Price']]),'choose');
+  assert.equal(orderFileKind([['Order Number','SKU','Quantity','Financial Status']]),'orders');
+  assert.equal(orderFileKind([['型号','数量','单价'],['T14','2','200']]),'choose');
+  assert.equal(orderFileKind([['MaxDirect 采购清单'],['型号','数量','单价'],['T14','2','200']]),'receipt');
+  assert.equal(orderFileKind([['销售订单'],['订单号','型号','数量']]),'orders');
+});
+
+test('a workbook with one relevant sheet skips the cover; multiple plausible sheets require a choice',()=>{
+  const cover={data:[['How to use the file'],['Contact the supplier if you have questions.']]};
+  const sales={data:[['Order Number','SKU','Quantity','Financial Status'],['002','AU-1001',1,'paid']]};
+  const units={data:[['型号','数量','收购价'],['T14',2,100]]};
+  assert.equal(attachmentSheetIndex([{data:[['说明']]},sales]),1);
+  assert.equal(attachmentSheetIndex([cover,sales]),1);
+  assert.equal(attachmentSheetIndex([sales,units]),-1);
+  assert.equal(attachmentSheetIndex([{data:[]},cover]),1);
+});
+
+test('a later export can add a new stable order line but cannot double-post or silently apply a quantity change',()=>{
+  const s=state(),head=['Order ID','Line item ID','Asset ID','Quantity','Unit price','Status'];
+  const first=['001','L1','AU-1001','1','99','paid'],second=['001','L2','AU-1002','1','109','paid'];
+  const from=rs=>prepareOrders(s,parseOrders([head,...rs]));
+  postOrders(s,'manager',orderPlan(s,from([first]),false).entries,'first.csv',at);
+  const batch=from([first,second]);assert.deepEqual(batch.map(r=>r.reason),['posted',null]);
+  const entries=orderPlan(s,batch,false).entries;postOrders(s,'manager',entries,'overlap.csv',at);
+  assert.equal(revenueReport(s.units).rows.length,2);
+  assert.throws(()=>postOrders(s,'manager',entries,'repeat.csv',at),/已登记/);
+  assert.equal(from([['001','L2','AU-1002','2','109','paid']])[0].reason,'changed');
+  assert.equal(from([['001','L2','AU-1002','1','109','refunded']])[0].reason,'changed');
+});

@@ -1,0 +1,43 @@
+<template v-if="page==='apiKeys'&&boss">
+  <div class="row items-center q-gutter-sm q-mb-md"><q-icon name="settings" size="32px" color="primary"/><h1 class="text-h5 q-my-none">{{t('设置','Settings')}}</h1></div>
+  <q-card flat bordered style="max-width:800px" data-panel="api-settings">
+    <q-card-section>
+      <div class="row items-center q-gutter-sm"><q-icon name="vpn_key" size="24px" color="primary"/><div class="text-h6">API Key</div></div>
+      <div class="text-body2 q-mt-sm" data-active-provider>{{api.activeConfigured?t('已启用：','Enabled: ')+aiProviderName:t('AI 尚未启用','AI is not enabled')}}</div>
+      <div class="text-caption text-grey-7">{{t('智能助手和清单识别共用下方启用的服务商。','The assistant and manifest recognition share the enabled provider.')}}</div>
+    </q-card-section>
+    <q-separator/>
+    <q-tabs :model-value="api.editing" @update:model-value="api.select" align="left" active-color="primary" indicator-color="primary" no-caps><q-tab name="gemini" data-api-provider="gemini" label="Google Gemini" :disable="!!api.pending"/><q-tab name="openai" data-api-provider="openai" label="OpenAI GPT" :disable="!!api.pending"/></q-tabs>
+    <q-separator/>
+    <q-card-section>
+      <div class="row items-center q-gutter-sm q-mb-sm"><div class="text-subtitle1" data-editing-provider>{{t('正在配置：','Configuring: ')}}{{api.name}}</div><q-space/><q-badge :color="api.saved.configured?'green-7':'grey-7'" data-api-configured>{{api.saved.configured?t('已保存密钥','Key saved'):t('未保存密钥','No saved key')}}</q-badge></div>
+      <div class="text-body2 text-grey-7 q-mb-lg">{{api.editing==='openai'?t('此处连接 OpenAI 官方接口（api.openai.com），请填写 OpenAI API Key。','Connects to the official OpenAI API (api.openai.com). Enter an OpenAI API key.'):t('此处连接 Google Gemini，请填写 Gemini API Key。','Connects to Google Gemini. Enter a Gemini API key.')}}</div>
+      <q-banner v-if="!api.enabled" dense class="bg-orange-1 q-mb-md" data-api-offline>{{t('当前是离线页面，请通过本机服务打开后设置 API Key。','This is an offline page. Open the local service to configure your API key.')}} <a href="http://127.0.0.1:8766/#/settings/api-key" target="_blank" rel="noopener">{{t('打开本机工作台','Open local workbench')}}</a></q-banner>
+      <q-banner v-if="api.error" role="alert" dense class="bg-red-1 text-negative q-mb-md" data-api-error>{{api.error}}</q-banner>
+      <q-banner v-if="api.success" role="status" dense class="bg-green-1 text-positive q-mb-md" data-api-success>{{api.success}}</q-banner>
+      <q-linear-progress v-if="api.pending==='load'" indeterminate class="q-mb-md"/>
+      <div v-if="api.stage" role="status" class="text-body2 text-primary q-mb-md" data-api-stage>{{api.stage}}</div>
+      <q-form class="q-gutter-y-md" @submit.prevent="api.save">
+        <div v-if="api.saved.configured" class="text-body2" data-api-key-hint>{{t('当前密钥','Current key')}} <span class="text-weight-medium">{{api.saved.keyHint}}</span></div>
+        <q-input v-model="api.key" :type="api.reveal?'text':'password'" :disable="!api.available" outlined dense autocomplete="new-password" data-field="api-key" :label="api.name+' API Key'" :placeholder="api.saved.configured?t('填写新密钥以替换，留空保留当前密钥','Enter a replacement key, or leave blank to keep the current key'):t('粘贴你的 API Key','Paste your API key')" @update:model-value="api.edited">
+          <template #append><q-btn flat round dense :disable="!api.available" :icon="api.reveal?'visibility_off':'visibility'" data-act="toggle-api-key" :aria-label="api.reveal?t('隐藏新密钥','Hide new key'):t('显示新密钥','Show new key')" @click="api.reveal=!api.reveal"/></template>
+        </q-input>
+        <q-select v-if="api.editing==='openai'" v-model="api.modelChoice" :options="api.modelOptions" emit-value map-options :disable="!api.available" outlined dense data-field="api-model-select" :label="t('GPT 模型','GPT model')" :hint="api.customModel?t('选择手动输入后，可在下方填写模型 ID。','Enter the model ID below.'):api.model+' · '+t('切换后请测试连接并保存。','Test the connection and save after switching.')">
+          <template #option="scope"><q-item v-bind="scope.itemProps" :data-model-option="scope.opt.value"><q-item-section><q-item-label>{{scope.opt.label}}</q-item-label><q-item-label caption>{{scope.opt.description}}</q-item-label></q-item-section></q-item></template>
+        </q-select>
+        <q-input v-if="api.editing!=='openai'||api.customModel" v-model="api.model" :disable="!api.available" outlined dense data-field="api-model" :label="api.customModel?t('自定义模型 ID','Custom model ID'):t('模型','Model')" :hint="t('填写账号可用的模型名称，需支持结构化输出；识别图片/PDF 还需支持视觉。','Enter a model available to your account with structured output; image/PDF recognition also requires vision.')" @update:model-value="api.edited"/>
+        <div class="text-caption text-grey-7">{{t('保存时先验证连接，通过后保存并启用。密钥保存在本机服务中，只显示末四位；单独测试连接不会保存或切换服务商。','Saving first verifies the connection, then saves and enables the provider. Keys stay in the local service with only the last four characters displayed. Testing alone does not save or switch providers.')}}</div>
+        <div class="row items-center q-gutter-sm q-pt-sm">
+          <q-btn v-if="api.saved.configured" flat no-caps color="negative" data-act="remove-api-key" :disable="!api.available" :label="t('移除密钥','Remove key')" @click="api.confirmClear=true"/>
+          <q-space/>
+          <q-btn flat no-caps icon="refresh" data-act="reload-api-settings" :disable="!api.enabled||!!api.pending" :label="t('刷新','Refresh')" @click="api.load"/>
+          <q-btn outline no-caps color="primary" data-act="test-api-key" :loading="api.pending==='test'" :disable="!api.available||(!api.key.trim()&&!api.saved.configured)" :label="t('测试 ','Test ')+(api.editing==='openai'?'GPT':'Gemini')+t(' 连接',' connection')" @click="api.test"/>
+          <q-btn unelevated no-caps color="primary" type="submit" data-act="save-api-key" :loading="api.pending==='saveActivate'" :disable="!api.available||(!api.dirty&&api.editing===aiProvider)||(!api.key.trim()&&!api.saved.configured)" :label="api.editing===aiProvider&&api.activeConfigured?t('验证并保存','Verify and save'):t('保存并启用 ','Save and enable ')+(api.editing==='openai'?'GPT':'Gemini')"/>
+        </div>
+      </q-form>
+    </q-card-section>
+  </q-card>
+  <q-dialog v-model="api.confirmClear" :persistent="!!api.pending">
+    <q-card style="width:420px;max-width:94vw"><q-card-section class="text-h6">{{t('移除当前服务商的密钥','Remove provider key')}}</q-card-section><q-card-section class="q-pt-none">{{t('若正在使用此服务商，移除密钥将停用 AI 功能，不会自动切换。另一服务商的配置与现有业务记录保留。','If this provider is in use, AI features will stop without switching. Other provider settings and business records are kept.')}}</q-card-section><q-card-actions align="right"><q-btn flat :disable="!!api.pending" :label="t('取消','Cancel')" @click="api.confirmClear=false"/><q-btn unelevated color="negative" data-act="confirm-remove-api-key" :loading="api.pending==='clear'" :label="t('确认移除','Remove key')" @click="api.clear"/></q-card-actions></q-card>
+  </q-dialog>
+</template>

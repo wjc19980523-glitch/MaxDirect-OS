@@ -1,0 +1,10 @@
+<template v-if="modal==='taskReminders'&&boss">
+  {{ REMINDER_LIST }}
+</template>
+<template v-if="modal==='reminderSettings'&&boss">
+  <q-checkbox v-model="form.enabled" data-field="reminder-enabled" :label="t('开启长时间未提交提醒（仅老板可见）','Enable overdue result reminders (owner only)')" @update:model-value="error=''"/>
+  <q-input v-model="form.minutes" type="number" min="1" step="1" dense outlined data-field="reminder-minutes" :label="t('提醒时长（累计工作分钟）','Threshold (working minutes)')" :hint="t('例如 240 分钟 = 4 个工作小时，达到时长仍未提交就提醒。','For example, 240 minutes = 4 working hours. Remind if no result has been submitted by then.')" @update:model-value="error=''"/>
+  <q-banner dense :class="currentWorkRule?'bg-blue-1':'bg-orange-1'">{{currentWorkRule?workRuleSummary(currentWorkRule):t('尚无已生效的工作时间，请先配置后再开启提醒。','Configure an effective work schedule before enabling reminders.')}}</q-banner>
+  <div class="text-body2">{{t('自动扣除午休、下班、非工作日和员工休假例外。每位员工本轮达到提醒时长才提示，提交后下一轮重新计时，排队设备不重复提醒。员工无需新增操作。','Automatically excludes breaks, off-duty time, non-working days and employee leave exceptions. Each employee’s current segment is checked; submitting starts the next segment. Queued devices do not generate duplicate reminders. No extra employee actions are required.')}}</div>
+  <div class="text-caption text-grey-7">{{t('保存后立即按新时长重新判断已领取设备。老板修正工时后，未提交的设备仍保留提醒；首次工作时间规则生效前的时间不计入提醒。','Saving immediately rechecks claimed devices against the new threshold. Time corrections do not hide pending results. Time before the first effective schedule is excluded.')}}</div>
+</template>

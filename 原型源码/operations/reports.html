@@ -1,0 +1,76 @@
+{{ PROCESS_MAP }}
+{{ BATCH_REPORTS }}
+{{ DEVICE_TIME_REPORT }}
+<template v-if="boss&&page==='overview'">
+  <div class="row items-center q-gutter-sm q-mb-md">
+    <q-select v-if="page==='overview'" v-model="batchFilter" :options="batchOptions" emit-value map-options dense outlined :label="t('采购批次','Batch')" style="min-width:180px"/>
+    <q-space/>
+    <span v-if="which==='demo'" class="text-caption text-grey-7">{{t('示例数据','Demo data')}}</span>
+  </div>
+  <template v-if="page==='overview'">
+    <div class="bi-metrics q-mb-md">
+      <q-card v-for="metric in metrics" :key="metric.key" flat bordered class="bi-metric">
+        <q-btn flat no-caps align="left" class="full-width" @click="list(metric.label,metric.rows)" :data-metric="metric.key">
+          <span class="bi-metric-value"><span class="text-caption text-grey-8">{{metric.label}}</span><b>{{metric.rows.length}} <small>{{t('台','units')}}</small></b></span>
+          <q-icon :name="{all:'inventory_2',wip:'assignment',ready:'task_alt',scrap:'remove_circle_outline'}[metric.key]" size="22px" class="bi-metric-icon"/>
+        </q-btn>
+      </q-card>
+    </div>
+    <div class="bi-grid">
+      <q-card flat bordered class="bi-panel" data-chart="queues"><q-card-section>
+        <h2>{{t('工序积压','Work in progress by station')}}</h2>
+        <div class="bi-legend"><span><i class="bi-dot" style="--mark:#447aae"></i>{{t('待领取','Unclaimed')}}</span><span><i class="bi-dot" style="--mark:#32968c"></i>{{t('已领取','Claimed')}}</span></div>
+        <div class="bi-queue-head"><span>{{t('当前工序','Station')}}</span><span>{{t('设备数','Units')}}</span><span>{{t('最长停留','Oldest stay')}}</span></div>
+        <button v-for="r in queues.rows" :key="r.key" v-ripple class="bi-queue-row bi-hit" :data-queue="r.key" @click="list(stage(r.key),r.units)" :aria-label="stage(r.key)+' · '+(r.units.length-r.claimed)+' '+t('待领取','unclaimed')+' · '+r.claimed+' '+t('已领取','claimed')">
+          <span>{{stage(r.key)}}</span><span class="bi-quantity"><span class="bi-track"><i :style="{width:(r.units.length-r.claimed)/queues.peak*100+'%',background:'#447aae'}"></i><i :style="{width:r.claimed/queues.peak*100+'%',background:'#32968c'}"></i></span><b>{{r.units.length}}</b></span>
+          <span class="bi-age">{{r.oldest?durationSince(r.oldest.since):'—'}}</span>
+          <q-tooltip>{{t('待领取','Unclaimed')}} {{r.units.length-r.claimed}} · {{t('已领取','Claimed')}} {{r.claimed}}</q-tooltip>
+        </button>
+        <div v-if="queues.oldest" class="bi-oldest"><span>{{t('停留最久','Longest at station')}}</span><q-btn flat dense no-caps color="primary" :label="M.code(queues.oldest.unit.n)" @click="trace(queues.oldest.unit.n)" data-oldest-device/><span>{{stage(queues.oldest.unit.stage)}} · {{durationSince(queues.oldest.since)}}</span></div>
+      </q-card-section></q-card>
+      <q-card flat bordered class="bi-panel" data-chart="routing"><q-card-section>
+        <h2>{{t('老板分流去向','Owner routing decisions')}}</h2><p class="bi-sub">{{t('按每台设备最近一次分流统计','Latest routing decision per device')}}</p>
+        <div v-if="routesReport.total" class="bi-flow">
+          <div class="bi-source"><small>{{t('已分流','Routed')}}</small><b>{{routesReport.total}}</b><small>{{t('台设备','devices')}}</small></div>
+          <svg viewBox="0 0 108 210" preserveAspectRatio="none" aria-hidden="true"><path v-for="r in routesReport.rows.filter(r=>r.units.length)" :key="r.key" :d="r.path" :fill="r.color" fill-opacity=".57" style="cursor:pointer" @click="list(routeName(r.key),r.units)"><title>{{routeName(r.key)}} · {{r.units.length}} {{t('台','units')}}</title></path></svg>
+          <div class="bi-branches"><button v-for="r in routesReport.rows" :key="r.key" v-ripple class="bi-branch bi-hit" :style="{'--mark':r.color}" :data-route="r.key" @click="list(routeName(r.key),r.units)">
+            <span><i class="bi-dot"></i>{{routeName(r.key)}}</span><small><b>{{r.units.length}}</b> {{t('台','units')}} · {{r.percent}}%</small>
+          </button></div>
+        </div>
+        <div v-else class="bi-empty">{{t('尚无老板分流记录','No routing decisions recorded')}}</div>
+      </q-card-section></q-card>
+      <q-card flat bordered class="bi-panel" data-chart="faults"><q-card-section>
+        <h2>{{t('初检故障排行','Faults found at initial inspection')}}</h2><p class="bi-sub">{{t('每类故障按设备去重，一台可涉及多类','Distinct devices per fault. A device can have multiple faults.')}}</p>
+        <div v-if="faultRows.length" class="bi-faults"><button v-for="r in faultRows" :key="r.key" v-ripple class="bi-fault bi-hit" :data-fault-group="r.key" @click="list(label(M.faults[r.key]),r.units)">
+          <span>{{label(M.faults[r.key])}}</span><span class="bi-track"><i :style="{width:100*r.units.length/faultRows[0].units.length+'%',background:'#ae7344'}"></i></span><b>{{r.units.length}} <small>{{t('台','units')}}</small></b>
+        </button></div><div v-else class="bi-empty">{{t('尚无初检故障记录','No initial inspection faults recorded')}}</div>
+      </q-card-section></q-card>
+      <q-card flat bordered class="bi-panel" data-chart="warehouse"><q-card-section>
+        <h2>{{t('在库设备分布','Stock by warehouse')}}</h2><p class="bi-sub">{{t('包含整备中和待售设备','Includes work in progress and ready stock')}}</p>
+        <div v-if="binReport.total" class="bi-inventory">
+          <div class="bi-ring"><svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="49" fill="none" stroke="#edf0f3" stroke-width="13"/>
+            <circle v-for="r in binReport.rows.filter(r=>r.units.length)" :key="r.key" cx="60" cy="60" r="49" fill="none" :stroke="r.color" stroke-width="13" pathLength="100" :stroke-dasharray="r.share+' '+(100-r.share)" :stroke-dashoffset="-r.offset" transform="rotate(-90 60 60)" @click="list(binName(r),r.units)"><title>{{binName(r)}} · {{r.units.length}}</title></circle>
+          </svg><div><b>{{binReport.total}}</b><small>{{t('台在库','in stock')}}</small></div></div>
+          <div class="bi-bin-list"><button v-for="r in binReport.rows" :key="r.key" v-ripple class="bi-bin bi-hit" @click="list(binName(r),r.units)"><i class="bi-dot" :style="{'--mark':r.color}"></i><span>{{binName(r)}}</span><b>{{r.units.length}}</b></button></div>
+        </div><div v-else class="bi-empty">{{t('当前批次没有在库设备','No stock in this selection')}}</div>
+      </q-card-section></q-card>
+    </div>
+  </template>
+</template>
+<template v-if="page==='revenue'&&boss">
+  <div class="row items-center q-gutter-sm q-mb-md">
+    <q-input type="month" dense outlined :disable="allMonths" :model-value="saleMonth||today.slice(0,7)" @update:model-value="v=>saleMonth=v||today.slice(0,7)" :label="t('出库月份','Sale month')"/>
+    <q-checkbox v-model="allMonths" :label="t('全部月份','All months')"/>
+    <q-select v-model="saleChannelFilter" data-field="sale-channel-filter" :options="saleChannelFilters" emit-value map-options dense outlined :label="t('出售渠道','Sales channel')" style="min-width:160px"/>
+    <q-select v-model="batchFilter" :options="batchOptions" emit-value map-options dense outlined :label="t('采购批次','Purchase batch')" style="min-width:160px"/>
+    <q-space/><span v-if="which==='demo'" class="text-caption text-grey-7">{{t('示例数据','Demo data')}}</span>
+    <q-btn flat no-caps color="primary" icon="inventory_2" :label="t('前往待售库存','Open ready stock')" @click="go('ready')"/>
+  </div>
+  <div class="bi-metrics q-mb-md" data-report="revenue" aria-live="polite">
+    <q-card v-for="metric in revenueMetrics" :key="metric[0]" flat bordered class="bi-metric"><q-card-section class="bi-metric-value refurb-money"><span class="text-caption text-grey-8">{{metric[0]}}</span><b>{{metric[1]}}</b></q-card-section></q-card>
+  </div>
+  <q-table flat bordered row-key="n" :rows="revenue.rows" :columns="salesColumns" :rows-per-page-options="[10,25,50]" :no-data-label="t('所选期间和批次暂无销售出库记录','No sales for this period and batch')" class="fos-warehouses-table">
+    <template #top><div><div class="text-subtitle1 text-weight-medium">{{t('逐台销售明细','Sales by device')}}</div><div class="text-caption text-grey-7">{{t('按出库时间、出售渠道和批次统计。新批次使用分摊收购成本，历史未登记渠道的记录保留为“未记录”。','Filtered by dispatch date, channel and batch. New receipts use allocated costs; historical sales without a channel remain “Not recorded”.')}}</div></div></template>
+    <template #body-cell-asset="p"><q-td :props="p"><q-btn flat dense no-caps color="primary" :label="p.value" @click="trace(p.row.n)"/></q-td></template>
+  </q-table>
+</template>

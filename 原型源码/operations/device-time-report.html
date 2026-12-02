@@ -1,0 +1,98 @@
+<section v-if="page==='deviceTimes'&&boss" class="device-time-report" data-report="device-times" :aria-label="t('单机用时','Device times')">
+  <div class="device-time-filters">
+    <q-input v-model="deviceTimes.search" dense outlined clearable data-field="device-time-search" :label="t('搜索设备','Find a device')" :placeholder="t('设备编号、型号或序列号','Asset ID, model or serial')" @clear="deviceTimes.search=''"><template #append><q-icon name="search"/></template></q-input>
+    <q-select v-model="deviceTimes.batch" dense outlined emit-value map-options data-field="device-time-batch" :options="deviceTimes.batchOptions" :label="t('采购批次','Purchase batch')"/>
+    <q-select v-model="deviceTimes.status" dense outlined emit-value map-options data-field="device-time-status" :options="deviceTimes.statusOptions" :label="t('设备状态','Device status')"/>
+    <q-select v-model="deviceTimes.sort" dense outlined emit-value map-options data-field="device-time-sort" :options="deviceTimes.sortOptions" :label="t('排序方式','Sort by')"/>
+  </div>
+  <q-card flat bordered class="bi-panel">
+    <q-card-section class="device-time-intro">
+      <div><h2>{{t('单机用时对比','Time by device')}}</h2>
+        <p class="bi-sub">{{deviceTimes.sort==='counted'?t('计入工时按员工工作日历、串行任务分摊和计时修正计算。','Counted work follows staff calendars, task allocation and timing corrections.'):deviceTimes.sort==='wait'?t('未领取等待累计各工序从进入或退回队列到被领取的自然时间，包含等待老板处理的环节。','Unclaimed wait measures clock time in each queue, including time after release and waits for owner review.'):t('整备历时从收货起算，到首次待售或报废为止。在办设备计至统计时点。','Turnaround runs from receipt until first ready for sale or scrapped. Active devices run to the time shown.')}}</p></div>
+      <div class="device-time-asof"><span>{{t('统计截至','As of')}} {{taskTime(deviceTimes.asOf)}} · {{s.zone}}</span><span v-if="which==='demo'"> · {{t('示例数据','Demo data')}}</span></div>
+    </q-card-section>
+    <template v-if="deviceTimes.rows.length">
+      <div class="device-time-list-head" aria-hidden="true">
+        <span>{{t('设备 / 批次','Device / batch')}} · {{deviceTimes.rows.length}}</span>
+        <span>{{deviceTimes.sort==='counted'?t('计入工时','Counted work'):deviceTimes.sort==='wait'?t('未领取等待','Unclaimed wait'):t('整备历时','Turnaround')}}</span>
+        <span>{{t('当前环节','Current stage')}}</span>
+      </div>
+      <div v-for="row in deviceTimes.visibleRows" :key="row.n" class="device-time-record" :class="{'device-time-open':deviceTimes.selectedN===row.n}">
+        <button type="button" v-ripple class="device-time-row bi-hit" :data-device-time-row="row.n" :aria-expanded="deviceTimes.selectedN===row.n" :aria-controls="deviceTimes.selectedN===row.n?'device-time-detail-'+row.n:undefined" @click="deviceTimes.select(row.n)">
+          <span class="device-time-asset"><b>{{M.code(row.n)}}</b><span>{{[row.unit.brand,row.unit.model].filter(Boolean).join(' ')||t('待登记型号','Model pending')}}</span><small>{{row.batch||t('批次未记录','Batch unrecorded')}}</small></span>
+          <span class="device-time-measure">
+            <span class="device-time-measure-label">{{deviceTimes.sort==='counted'?t('计入工时','Counted work'):deviceTimes.sort==='wait'?t('未领取等待','Unclaimed wait'):t('整备历时','Turnaround')}}</span>
+            <span class="bi-track" aria-hidden="true"><i v-if="deviceTimes.metric(row)>0&&deviceTimes.peak>0" :style="{width:100*deviceTimes.metric(row)/deviceTimes.peak+'%'}"></i></span>
+            <b :class="{'device-time-missing':deviceTimes.metric(row)==null}">{{deviceTimes.metric(row)==null?t('未完整记录','Incomplete'):deviceTimes.duration(deviceTimes.metric(row))}}</b>
+          </span>
+          <span class="device-time-stage">{{stage(row.stage)}}<q-icon :name="deviceTimes.selectedN===row.n?'expand_less':'expand_more'" size="20px" aria-hidden="true"/></span>
+        </button>
+        <section v-if="deviceTimes.selectedN===row.n" :id="'device-time-detail-'+row.n" class="device-time-detail" :data-device-time-detail="row.n" :aria-label="M.code(row.n)+' · '+t('工序用时','Stage times')">
+          <div class="device-time-detail-head">
+            <div><h3>{{M.code(row.n)}} · {{t('工序用时','Stage times')}}</h3>
+              <p>{{t('收货','Received')}} {{row.receivedAt?taskTime(row.receivedAt):'—'}} · {{row.finishedAt?t('整备结束','Finished')+' '+taskTime(row.finishedAt):['ready','sold','scrap'].includes(row.stage)?t('结束时间未记录','Finish time unrecorded'):t('整备中','In progress')}}<span v-if="row.soldAt"> · {{t('销售出库','Sold')}} {{taskTime(row.soldAt)}}</span><span v-if="row.rework"> · {{t('返工','Reworks')}} {{row.rework}}</span></p></div>
+            <q-btn flat dense no-caps color="primary" icon="open_in_new" :data-device-time-trace="row.n" :label="t('设备履历','Device history')" @click="trace(row.n)"/>
+          </div>
+          <dl class="device-time-totals">
+            <div><dt>{{t('整备历时','Turnaround')}}</dt><dd>{{deviceTimes.duration(row.elapsedMs)}}</dd></div>
+            <div><dt>{{t('计入工时','Counted work')}}</dt><dd>{{deviceTimes.duration(row.countedMs)}}</dd><small v-if="row.countedMs==null&&row.knownCountedMs>0">{{t('已记录','Recorded')}} {{deviceTimes.duration(row.knownCountedMs)}}</small></div>
+            <div><dt>{{t('未领取等待','Unclaimed wait')}}</dt><dd>{{deviceTimes.duration(row.waitMs)}}</dd><small v-if="row.waitMs==null&&row.knownWaitMs>0">{{t('已记录','Recorded')}} {{deviceTimes.duration(row.knownWaitMs)}}</small></div>
+          </dl>
+          <template v-if="row.stages.length">
+            <div class="device-time-stage-head" aria-hidden="true"><span>{{t('工序','Stage')}}</span><span>{{t('阶段历时','Stage elapsed')}}</span><span>{{t('计入工时','Counted work')}}</span><span>{{t('未领取等待','Unclaimed wait')}}</span></div>
+            <details v-for="part in row.stages" :key="part.stage" class="device-time-stage-detail" :data-device-time-rounds="part.stage">
+              <summary class="device-time-stage-row" :data-device-time-stage="part.stage">
+                <span class="device-time-station">
+                  <q-icon class="device-time-disclosure" name="chevron_right" size="18px" aria-hidden="true"/>
+                  <span><strong>{{stage(part.stage)}}</strong><small v-if="part.people.length">{{t('经手人','Handled by')}} · {{part.people.map(person).join(t('、',', '))}}</small><small v-else>{{part.rounds.length&&part.rounds.every(r=>r.status==='waiting')?t('待领取','Awaiting claim'):t('经手人未记录','Handler unrecorded')}}</small>
+                    <small v-if="part.visits>1||part.rework">{{t('进入','Visits')}} {{part.visits}}<span v-if="part.rework"> · {{t('返工','Reworks')}} {{part.rework}}</span></small></span>
+                </span>
+                <span><span class="device-time-cell-label">{{t('阶段历时','Stage elapsed')}}</span>{{deviceTimes.duration(part.elapsedMs)}}<span class="bi-track device-time-stage-track" aria-hidden="true"><i v-if="part.elapsedMs>0&&deviceTimes.stagePeak>0" :style="{width:100*part.elapsedMs/deviceTimes.stagePeak+'%'}"></i></span></span>
+                <span><span class="device-time-cell-label">{{t('计入工时','Counted work')}}</span>{{part.timed?deviceTimes.duration(part.countedMs):t('不适用','N/A')}}<small v-if="part.timed&&part.countedMs==null&&part.knownCountedMs>0">{{t('已记录','Recorded')}} {{deviceTimes.duration(part.knownCountedMs)}}</small></span>
+                <span><span class="device-time-cell-label">{{t('未领取等待','Unclaimed wait')}}</span>{{deviceTimes.duration(part.waitMs)}}<small v-if="part.waitMs==null&&part.knownWaitMs>0">{{t('已记录','Recorded')}} {{deviceTimes.duration(part.knownWaitMs)}}</small></span>
+              </summary>
+              <ol v-if="part.rounds.length" class="device-time-rounds" :aria-label="stage(part.stage)+' · '+t('逐次记录','Visit history')">
+                <li v-for="round in part.rounds" :key="round.number" class="device-time-round" :data-device-time-round="round.number">
+                  <div class="device-time-round-title">
+                    <strong>{{t('第 '+round.number+' 次','Visit '+round.number)}}<span v-if="round.rework" class="device-time-rework"> · {{t('返工','Rework')}}</span></strong>
+                    <span>{{deviceTimes.statusLabel(round.status)}}</span>
+                  </div>
+                  <p class="device-time-round-dates">{{t('进入','Entered')}} {{taskTime(round.enteredAt)}} · {{round.endedAt?t('结束','Ended')+' '+taskTime(round.endedAt):['active','waiting'].includes(round.status)?t('进行中','Ongoing'):t('结束时间未记录','End time unrecorded')}}</p>
+                  <dl class="device-time-round-metrics">
+                    <div><dt>{{t('本次历时','Visit elapsed')}}</dt><dd>{{deviceTimes.duration(round.elapsedMs)}}</dd></div>
+                    <div v-if="part.timed"><dt>{{t('计入工时','Counted work')}}</dt><dd>{{deviceTimes.duration(round.countedMs)}}<small v-if="round.countedMs==null&&round.knownCountedMs>0"> · {{t('已记录','Recorded')}} {{deviceTimes.duration(round.knownCountedMs)}}</small></dd></div>
+                    <div><dt>{{t('未领取等待','Unclaimed wait')}}</dt><dd>{{deviceTimes.duration(round.waitMs)}}<small v-if="round.waitMs==null&&round.knownWaitMs>0"> · {{t('已记录','Recorded')}} {{deviceTimes.duration(round.knownWaitMs)}}</small></dd></div>
+                  </dl>
+                  <ul v-if="round.segments.length" class="device-time-segments" :aria-label="t('经手记录','Handling records')">
+                    <li v-for="(segment,index) in round.segments" :key="index" :data-device-time-segment="index+1">
+                      <div class="device-time-segment-person"><b>{{segment.by?person(segment.by):t('经手人未记录','Handler unrecorded')}}</b><span>{{deviceTimes.statusLabel(segment.status)}}</span></div>
+                      <div class="device-time-segment-times"><span>{{t('领取','Claimed')}} {{taskTime(segment.claimedAt)}}</span><span v-if="segment.endedAt">{{t('结束','Ended')}} {{taskTime(segment.endedAt)}}</span></div>
+                      <div class="device-time-segment-durations"><span>{{t('领取后历时','Time held')}} <b>{{deviceTimes.duration(segment.heldMs)}}</b></span><span v-if="part.timed">{{t('计入工时','Counted work')}} <b>{{deviceTimes.duration(segment.countedMs)}}</b></span></div>
+                    </li>
+                  </ul>
+                  <p v-else-if="round.status!=='waiting'" class="device-time-round-dates">{{t('经手人未记录','Handler unrecorded')}}</p>
+                  <p v-if="round.result||round.to" class="device-time-round-outcome"><span v-if="round.result">{{t('处理结果','Outcome')}} · {{M.outcomes[round.result]?label(M.outcomes[round.result]):round.result}}</span><span v-if="round.to">{{t('转至','Next stage')}} · {{stage(round.to)}}</span></p>
+                  <p v-if="round.faults?.length" class="device-time-round-note">{{t('故障现象','Faults')}} · {{faultLine(round)}}</p>
+                  <p v-if="round.note" class="device-time-round-note">{{t('备注','Note')}} · {{round.note}}</p>
+                </li>
+              </ol>
+              <p v-else class="device-time-note">{{t('逐次记录缺失','Visit history unavailable')}}</p>
+            </details>
+          </template>
+          <p v-else class="device-time-note">{{t('尚无可核对的工序记录。','No stage history is available.')}}</p>
+          <p v-if="row.stages.length" class="device-time-note">{{t('展开工序可逐次查看经手记录。领取后历时按自然时间计算，计入工时按员工作息、任务分摊和工时修正计算。— 表示记录不完整。','Expand a stage to see who handled each visit. Time held uses clock time. Counted work follows staff calendars, task allocation and time corrections. A dash marks incomplete records.')}}</p>
+        </section>
+      </div>
+      <div class="device-time-pages">
+        <span>{{t('共','Total')}} {{deviceTimes.rows.length}} {{t('台','devices')}}</span>
+        <q-select v-model="deviceTimes.pageSize" dense outlined :options="[10,25,50]" :label="t('每页','Rows per page')" data-field="device-time-page-size"/>
+        <q-pagination v-if="deviceTimes.pageCount>1" v-model="deviceTimes.page" :max="deviceTimes.pageCount" :max-pages="5" direction-links boundary-numbers data-field="device-time-page" :aria-label="t('选择页码','Select page')"/>
+      </div>
+    </template>
+    <div v-else class="device-time-empty">
+      <q-icon :name="s.units.length?'search_off':'devices'" size="28px" color="grey-6"/>
+      <div>{{s.units.length?t('没有符合筛选条件的设备','No devices match your filters'):t('尚无已入库的设备','No devices have been received')}}</div>
+      <q-btn v-if="s.units.length" flat dense no-caps color="primary" data-act="device-time-clear" :label="t('清除筛选','Clear filters')" @click="deviceTimes.clearFilters()"/>
+    </div>
+  </q-card>
+</section>

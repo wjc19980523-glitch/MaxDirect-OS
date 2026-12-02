@@ -1,0 +1,18 @@
+<div class="staff-period">
+  <div class="row items-center q-gutter-sm">
+    <q-btn-toggle :model-value="periodMode" @update:model-value="setPeriodMode" :options="periodOptions" no-caps unelevated toggle-color="primary" color="white" text-color="primary" class="refurb-view-toggle" data-control="staff-period-mode"/>
+    <template v-if="periodMode==='custom'">
+      <q-input v-model="periodStart" type="date" dense outlined data-field="period-start" :label="t('开始日期','Start date')"/>
+      <span class="text-grey-7">{{t('至','to')}}</span>
+      <q-input v-model="periodEnd" type="date" dense outlined data-field="period-end" :label="t('结束日期','End date')"/>
+    </template>
+    <q-input v-else-if="periodMode==='month'" v-model="periodMonth" type="month" dense outlined data-field="period-month" :label="t('统计月份','Report month')"/>
+    <q-input v-else v-model="day" type="date" dense outlined data-field="period-day" :label="periodMode==='week'?t('选择周内任一天','Choose any day in the week'):t('统计日期','Report date')"/>
+    <q-btn v-if="periodMode!=='custom'" flat no-caps color="primary" data-act="period-current" :label="periodCurrentLabel" @click="day=today"/>
+  </div>
+  <div v-if="staffRange" class="text-caption text-grey-7 q-mt-sm" data-period-range>
+    {{staffRange.start}}<template v-if="staffRange.end!==staffRange.start"> — {{staffRange.end}} · {{t('含首尾日期','Both dates included')}}</template>
+    <span v-if="periodMode==='week'"> · {{t('周一至周日','Monday–Sunday')}}</span> · {{s.zone}}
+  </div>
+  <q-banner v-else dense class="bg-orange-1 q-mt-sm" role="alert" data-period-error>{{periodError}}</q-banner>
+</div>
