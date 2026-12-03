@@ -80,7 +80,7 @@ test('empty workspace returns factual zeros and no invented rows',()=>{
 
 test('assistant channel totals follow sale records, preserve unknown history and exclude sold stock',()=>{
   const s=exampleState(new Date(now).toISOString()),[a,b,c]=s.units;
-  for(const u of [a,b,c]){u.stage='ready';u.wh='stock';u.owner='';}
+  for(const u of [a,b,c]){u.stage='ready';u.wh='stock';u.owner='';u.prep.wipe='erased';}
   confirmSale(s,'manager',[{...saleEntry(a),price:'500',channel:'online'},{...saleEntry(b),price:'400',channel:'offline'},{...saleEntry(c),price:'300',channel:'online'}],new Date(now).toISOString());
   delete c.sale.channel;
   assert.equal(run(s,{entity:'sales',saleChannel:'online'}).data.summary.revenueAUD,500);

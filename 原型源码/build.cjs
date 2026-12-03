@@ -54,6 +54,6 @@ const loadRuntime='<script>(async()=>{const bytes=Uint8Array.from(atob("'+compre
 const fragment='<div id="au-refurb-os" data-clean'+startAttribute+' style="visibility:hidden"><div data-app></div></div>'+awaitStyle+loadRuntime;
 if(Buffer.byteLength(fragment)>1000000)throw Error('Inline preview exceeds 1 MB');
 const standalone='<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>MaxDirect OS</title><style>body{margin:0}</style></head><body>'+piece(true)+'</body></html>';
-fs.writeFileSync(path.join(base,'../采购入库 · 收货工作站.html'),standalone);
+fs.writeFileSync(path.join(base,'../采购入库 · 收货工作站.html'),standalone.replace(/\r\n/g,'\n'));
 if(process.argv[2])fs.writeFileSync(path.resolve(process.argv[2]),fragment);
 console.log('Compiled workbench and preview, '+Buffer.byteLength(fragment)+' bytes');

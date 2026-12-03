@@ -44,6 +44,10 @@ export function parseCsv(input) {
 const foreign = /\b(?:USD|NZD|CNY|HKD|CAD|EUR|GBP|JPY|RMB|SGD)\b|美元|人民币|美金|欧元|英镑|新西兰元|US\$|NZ\$|HK\$|CA\$|[¥￥€£]/i;
 function amount(value) {
   const raw=text(value).replace(/^(?:AUD\s*|AU?\$\s*|\$\s*)+/i,'').replace(/(?:\s*(?:AUD|澳元|澳币))+$/i,'').trim();
+  if(/^\d+\.\d{3,}$/.test(raw)){
+    const n=Number(raw),rounded=Math.round(n*100);
+    return Number.isSafeInteger(rounded)&&Math.abs(n-rounded/100)<1e-9?(rounded/100).toFixed(2):'';
+  }
   if(!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(raw))return '';
   const result=raw.replaceAll(',','');
   return cents(result)===null?'':result;
@@ -74,8 +78,10 @@ export function extractTable(rows) {
   const lines=[];
   for(let i=start+1;i<rows.length;i++){
     const row=rows[i];if(!row.some(v=>text(v)))continue;
-    if(/^(?:grand\s*total|sub\s*total|total|合计|总计|小计)[:：]?$/i.test(text(row.find(v=>text(v)))))continue;
+    const label=headerKey(row.find(v=>text(v)));
+    if(summaryLabel.test(label)||chargeLabel.test(label)||quantityTitles.has(label)||totalTitles.has(label))continue;
     const raw=Object.fromEntries(columns.flatMap((k,j)=>k?[[k,row[j]]]:[]));
+    if(!text(raw.model)&&!text(raw.serial)&&!text(raw.brand)&&!text(raw.type))continue;
     raw.currency=raw.currency||headerCurrency;
     lines.push(importLine(raw,String(i+1)));
   }
@@ -105,7 +111,24 @@ export function recognizedBatch(data){
 }
 const quantityTitles=new Set(['电脑总数','设备总数','总数','合计台数','总台数','总数量','电脑数量','批次总数','totalquantity','totalqty','totalunits','computercount','totalcomputers']);
 const totalTitles=new Set(['总金额','金额总数','收购总金额','总收购金额','整批收购金额','收购总额','批次总金额','电脑总金额','金额合计','合计金额','整批总金额','整批金额','采购总额','totalamount','batchtotal','purchasetotal','grandtotal']);
-const footer=/^(?:grandtotal|total|合计|总计)$/;
+const footer=/^(?:grandtotal|total|合计|总计)(?:(?:incl(?:uding)?|with|含)gst)?$/;
+const summaryLabel=/^(?:(?:sub|grand)?total(?:units|qty|quantity|amount|inclgst|includinggst)?|(?:合计|总计|小计)(?:台数|数量|金额|含gst)?)$/;
+const chargeLabel=/^(?:gst|vat|tax|freight|shipping|delivery(?:fee)?|运费|税额|税费|配送费)(?:[\d.,%$ ]|$)/;
+export function manifestMetadata(rows){
+  const result={};
+  const titles={seller:/^(?:seller(?: name)?|supplier(?: name)?|vendor|卖家(?:名称)?|供应商(?:名称)?)$/i,
+    batch:/^(?:manifest ref(?:erence)?\.?|manifest (?:no\.?|number|id)|batch(?: ref(?:erence)?\.?)?|清单编号|采购批次|批次号)$/i};
+  for(const row of rows){
+    if(row.some(v=>aliases.get(headerKey(v))==='model')||row.some(v=>aliases.get(headerKey(v))==='serial'))break;
+    for(const [i,cell] of row.entries()){
+      const [label,...rest]=text(cell).split(/[:：]/);
+      for(const [key,pattern] of Object.entries(titles)){
+        if(pattern.test(label.trim()))result[key]||=rest.join(':').trim()||text(row[i+1]);
+      }
+    }
+  }
+  return result;
+}
 function batchValue(result,quantity,value,denomination=''){
   if(quantity){
     if(/^\d+$/.test(text(value))&&Number.isSafeInteger(Number(value))&&Number(value)>0)result.quantity=Number(value);
@@ -114,6 +137,7 @@ function batchValue(result,quantity,value,denomination=''){
 }
 export function manifestBatch(rows){
   const lines=extractTable(rows)||[],result={...totalsFromLines(lines),lines};
+  const hasFreight=rows.some(row=>/^(?:freight|shipping|delivery|运费|配送费)/.test(headerKey(row.find(v=>text(v)))));
   let detailColumns;
   for(let i=0;i<rows.length;i++){
     const row=rows[i],labels=Array.from(row,headerKey),keys=labels.map(k=>aliases.get(k));
@@ -125,7 +149,7 @@ export function manifestBatch(rows){
     if(detailColumns&&footer.test(labels[first])){
       const {quantity,total,headers}=detailColumns;
       if(quantity>=0)batchValue(result,true,row[quantity]);
-      if(total>=0)batchValue(result,false,row[total],headers[total]);
+      if(total>=0&&(!hasFreight||!lines.length))batchValue(result,false,row[total],headers[total]);
       continue;
     }
     const qtyCol=labels.findIndex(k=>quantityTitles.has(k)||(!lines.length&&aliases.get(k)==='listed'));

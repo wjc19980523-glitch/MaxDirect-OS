@@ -23,7 +23,7 @@
     </q-card-section>
     <q-card-section v-else>
       <p class="text-body2 q-mt-none">{{t('整轮测试结束后，可删除这个工作区的全部业务记录、员工账号和仓库，并恢复默认作息、提醒和设备编号。AI 服务商和 API Key 会保留。','After a test run, delete all business records, employee accounts and warehouses in this workspace. This also resets schedules, reminders and device numbering. Your AI provider and API keys are kept.')}}</p>
-      <div class="text-body2 text-weight-medium">{{s.receipts.length}} {{t('个批次','batches')}} · {{s.units.length}} {{t('台设备','devices')}} · {{s.employees.length}} {{t('个员工账号','employee accounts')}} · {{s.warehouses.length}} {{t('个仓库','warehouses')}}</div>
+      <div class="text-body2 text-weight-medium">{{s.receipts.length}} {{t('个批次',s.receipts.length===1?'batch':'batches')}} · {{s.units.length}} {{t('台设备',s.units.length===1?'device':'devices')}} · {{s.employees.length}} {{t('个员工账号',s.employees.length===1?'employee account':'employee accounts')}} · {{s.warehouses.length}} {{t('个仓库',s.warehouses.length===1?'warehouse':'warehouses')}}</div>
     </q-card-section>
     <q-separator/>
     <q-card-actions align="right" class="q-pa-md">

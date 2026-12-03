@@ -132,3 +132,9 @@ test('v5 migration adds an unconfigured schedule without changing existing tasks
   for(const key of ['units','employees','roles','receipts'])assert.deepEqual(s[key],before[key]);
   const once=structuredClone(s);upgradeWorkflow(s);assert.deepEqual(s,once);
 });
+
+test('Sydney fallback night deducts a single thirty-minute break inside the repeated hour',()=>{
+  const s=configured({effectiveFrom:'2026-01-01',weekdays:[6],start:'22:00',end:'06:00',lunchStart:'02:00',lunchEnd:'02:30'});
+  assert.equal(hours(s,'2026-04-04T22:00','2026-04-05T06:00'),8.5);
+  assert.equal(hours(s,'2026-04-11T22:00','2026-04-12T06:00'),7.5);
+});

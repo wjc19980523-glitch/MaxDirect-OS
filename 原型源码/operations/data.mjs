@@ -1,4 +1,6 @@
 import {emptyState,receipt,line,id,siteDay,saveReceipt,formFor,claim,complete,physicalStages,emptyPrep,defaultRoles,setStaffRoles,defaultEmployees,check,requireBoss} from './model.mjs';
+import {sourceFingerprint} from './manifest-fingerprint.mjs';
+import {retainBatchTiming} from './task-hours.mjs';
 import {emptyWorkCalendar} from './work-calendar.mjs';
 export function exampleState(now=new Date().toISOString()){
   const s=emptyState();
@@ -82,6 +84,7 @@ export function upgradeWorkflow(s){
     for(const [p,grants] of Object.entries(s.policy||{})){
       if(Object.hasOwn(roles,p)&&grants.refine==='edit'&&!['inspect','repair','recheck','clean'].some(k=>grants[k]==='edit'))roles[p]='refine';
     }
+    s.roles ||= {};
     setStaffRoles(s,'manager',roles,new Date().toISOString());
     delete s.policy;
   }
@@ -151,7 +154,7 @@ export async function connect(full,{clean=false}={}){
         check(selected.size>0&&removed.length===selected.size,'请重新选择要清理的批次','Select the batches to clear again');
         const sellers=new Set(removed.map(r=>r.seller));
         state.receipts=state.receipts.filter(r=>!selected.has(r.id));
-        state.units=state.units.filter(u=>!selected.has(u.receipt));
+        state.units=retainBatchTiming(state.units,selected);
         for(const r of state.receipts)sellers.delete(r.seller);
         state.sellers=state.sellers.filter(seller=>!sellers.has(seller));
       }
@@ -161,7 +164,19 @@ export async function connect(full,{clean=false}={}){
   }
   async function read(key){
     const s=db?await req(db.transaction('states').objectStore('states').get(key)):memory[key];
-    if(s)return s.version>=6?s:update(key,()=>{});
+    if(s){
+      const state=s.version>=6?s:await update(key,()=>{});
+      const legacy=state.receipts.filter(r=>r.posted&&r.manifest&&!r.manifest.fingerprint&&!r.manifest.tableFingerprint);
+      const hashes=new Map();
+      for(const r of legacy){
+        const original=await source(key,r.id),hash=await sourceFingerprint(original);
+        if(hash)hashes.set(r.id,original.kind==='table'?{tableFingerprint:hash}:{fingerprint:hash});
+      }
+      if(!hashes.size)return state;
+      return update(key,current=>{
+        for(const r of current.receipts)if(hashes.has(r.id)&&r.posted&&r.manifest)Object.assign(r.manifest,hashes.get(r.id));
+      });
+    }
     if(!clean&&key==='live'&&full&&db)legacy=await oldData();
     return update(key,()=>{});
   }

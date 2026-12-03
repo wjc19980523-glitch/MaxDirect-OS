@@ -81,3 +81,19 @@ test('AI batch totals and document-level currency carry through without currency
   parsed=recognizedBatch({quantity:'2',total:'1,000.00 AUD',currency:'AUD',lines:[row]});
   assert.equal(parsed.quantity,2);assert.equal(parsed.total,'1000.00');
 });
+
+test('footers and charges never become devices, with spaced and currency-qualified totals',()=>{
+  for(const row of [['Total units','','','',4],['Total (AUD)','','','',4,'',1185.50],['合 计','','','',4,'',1185.50],
+    ['Freight','','','','','',50],['GST','','','','','',118.55]]){
+    const result=manifestBatch([...sampleManifest,row]);
+    assert.equal(result.quantity,4);assert.equal(Number(result.total),1185.5);assert.equal(result.lines.length,2);
+  }
+  const zh=manifestBatch([['品牌','型号','数量','单价','行合计'],['Dell','X',2,100,200],['总计(含GST)','',2,'',220]]);
+  assert.equal(zh.quantity,2);assert.equal(Number(zh.total),220);assert.equal(zh.lines.length,1);
+});
+
+test('only near-cent floating point noise is rounded in source amounts',()=>{
+  assert.equal(importLine({unitPrice:'285.57999999999998'},'1').unitPrice,'285.58');
+  assert.equal(importLine({lineTotal:'4.4000000000000004'},'2').sourceTotal,'4.40');
+  assert.equal(importLine({unitPrice:'285.575'},'3').unitPrice,'');
+});

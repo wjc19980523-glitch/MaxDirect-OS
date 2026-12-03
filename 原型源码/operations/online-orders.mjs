@@ -1,9 +1,13 @@
 import {code,requireBoss} from './model.mjs';
 import {cents} from './pricing.mjs';
-import {confirmSale} from './sales.mjs';
+import {confirmSale,driveVerified} from './sales.mjs';
 
 const text=value=>String(value??'').trim();
 const norm=value=>text(value).normalize('NFKC').toLowerCase().replace(/\s+/g,' ');
+// Keep the original reference for display and normalize only formatting used by exports.
+export function orderKey(value){
+  return norm(value).replace(/^="([^"]+)"$/,'$1').replace(/^'/,'').replace(/^#/,'').replace(/^(\d+)\.0+$/,'$1').trim();
+}
 const header=value=>norm(value).replace(/[\s./_():：#-]/g,'');
 const fields={
   order:['订单号','订单编号','平台订单号','网店订单号','客户订单号','主订单编号','order','order id','order number','order no','amazon-order-id','sales order number'],
@@ -23,7 +27,7 @@ const fields={
   cancelled:['取消时间','cancelled at','canceled at'],
   refund:['退款金额','refunded amount','refund amount'],
   paidOn:['付款日期','paid on date','paid at','shipped on date'],
-  discount:['行折扣','lineitem discount']
+  discount:['行折扣','lineitem discount'],orderDiscount:['订单折扣','discount amount','order discount']
 };
 const aliases=new Map(Object.entries(fields).flatMap(([k,list])=>list.map(h=>[header(h),k])));
 function columns(row){
@@ -81,7 +85,7 @@ function discountAmount(v){
 }
 const placeholder=/^(?:[-—–]+|n\/?a|none|null|nil|no|false|无|否|未取消|未退款|无退款|0(?:\.0+)?)$/i;
 const cleanState=s=>s.replace(/\b(?:no|not|non|un)[-\s]*(?:refund(?:ed|able)?|cancel(?:led|ed)?)\b|无退款|未退款|未取消/gi,'').replace(/^[\s·,;/|+-]+|[\s·,;/|+-]+$/g,'');
-const blocked=/cancel|refund|unpaid|not paid|pending payment|awaiting payment|void|chargeback|failed|partially paid|disputed|未支付|待支付|未付|待付|退款|取消|关闭|交易失败|拒付|退货|已退/;
+const blocked=/cancel|refund|unpaid|not paid|pending payment|awaiting payment|void|returned|return requested|on[ -]hold|fraud|chargeback|failed|partially paid|disputed|未支付|待支付|未付|待付|退款|取消|关闭|交易失败|拒付|退货|已退/;
 const settled=/^(paid|payment received|completed|complete|fulfilled|shipped|delivered|dispatched|payment complete|已付款|已支付|已发货|已签收|交易成功|已完成|已成交|已收货|已送达|待发货|待收货)$/;
 function stateOf(row){
   const states=[row.payment,row.status,row.fulfillment].filter(Boolean).map(v=>cleanState(norm(v))).filter(Boolean);
@@ -97,23 +101,39 @@ function stateOf(row){
 export function parseOrders(rows){
   const start=orderHeader(rows);
   if(start<0)throw Error('未找到订单表头。请使用含订单号及设备编号、序列号、SKU 或型号的 CSV / XLSX。|No order header found. Include an order number and asset ID, serial, SKU or model in a CSV or XLSX.');
-  const keys=columns(rows[start]),result=[];
+  const keys=columns(rows[start]),result=[],terms=new Map();
+  const shopify=rows[start].some(v=>norm(v)==='lineitem sku')&&rows[start].some(v=>norm(v)==='name');
+  let previousOrder='';
   // Two fulfilment / date columns are common in platform exports. Keep the most informative value.
   for(let i=start+1;i<rows.length;i++){
-    const cells=rows[i];if(!cells.some(c=>text(c)))continue;
+    const cells=rows[i];if(!cells.some(c=>text(c))){previousOrder='';continue;}
     const row={row:i+1};
     keys.forEach((k,j)=>{if(k&&text(cells[j])&&(!row[k]||k==='fulfillment'&&settled.test(norm(cells[j]))))row[k]=text(cells[j]);});
+    if(shopify&&!row.order&&row.sku&&row.qty)row.order=previousOrder;
+    previousOrder=row.order||'';
     if(!row.order&&![row.asset,row.serial,row.sku,row.model,row.qty].some(Boolean))continue;
+    const key=orderKey(row.order);
+    const termsForOrder=terms.get(key)||{};
+    if(row.currency&&!/^(aud|澳元|澳币|a\$|au\$)$/i.test(row.currency))termsForOrder.foreign=row.currency;
+    if(row.orderDiscount&&discountAmount(row.orderDiscount)!==0)termsForOrder.discount=row.orderDiscount;
+    terms.set(key,termsForOrder);
     const qty=Number(row.qty||((row.asset||row.serial)?1:NaN));
     const priceText=row.price||row.total||'',currencyHeaders=rows[start].filter((v,j)=>keys[j]==='price'||keys[j]==='total');
     const otherCurrency=foreign.test([row.price,row.total,...currencyHeaders].join(' '))||!!row.currency&&!/^(?:aud|澳元|澳币|a\$|au\$)$/i.test(row.currency);
     const unit=money(row.price),line=money(row.total),discount=discountAmount(row.discount);
     const net=discount===null?null:unit!==null?unit*qty-discount:line!==null?line-discount:null;
     const perUnit=unit!==null&&!row.discount?unit:net!==null&&Number.isSafeInteger(net)&&net>=0&&net%qty===0?net/qty:null;
-    result.push({...row,sourcePrice:row.price,qty:Number.isSafeInteger(qty)&&qty>0?qty:0,order:text(row.order),statusType:stateOf(row),otherCurrency,
+    const priceMismatch=!!row.total&&!!row.price&&(line===null||unit===null||(line!==unit*qty&&line!==net));
+    result.push({...row,priceMismatch,sourcePrice:row.price,qty:Number.isSafeInteger(qty)&&qty>0?qty:0,order:text(row.order),statusType:stateOf(row),otherCurrency,
       price:!otherCurrency&&priceText&&Number.isSafeInteger(perUnit)?(perUnit/100).toFixed(2):'',selected:[],omit:false});
   }
   if(!result.length)throw Error('所选工作表没有订单明细|The worksheet contains no order lines');
+  for(const row of result){
+    const termsForOrder=terms.get(orderKey(row.order));
+    if(termsForOrder.foreign){row.otherCurrency=true;row.currency||=termsForOrder.foreign;}
+    row.orderDiscount=termsForOrder.discount||'';
+    if(row.otherCurrency||row.orderDiscount||row.priceMismatch)row.price='';
+  }
   return result;
 }
 
@@ -125,7 +145,8 @@ function orderLine(row){
 }
 // null means the two exports do not provide a comparable identifier.
 function sameLine(a,b){
-  if(a.lineId&&b.lineId)return norm(a.lineId)===norm(b.lineId);
+  const labeled=a.lineId&&b.lineId;
+  if(labeled&&norm(a.lineId)===norm(b.lineId))return true;
   if(a.product&&b.product){
     for(const field of ['asset','serial','sku','model']){
       if(!a.product[field]||!b.product[field])continue;
@@ -133,9 +154,9 @@ function sameLine(a,b){
         if(a.product.brand&&b.product.brand&&a.product.brand!==b.product.brand)return false;
         const brand=a.product.brand||b.product.brand||a.stockBrand;
         const modelName=v=>brand&&v.startsWith(brand+' ')?v.slice(brand.length+1):v;
-        return modelName(a.product.model)===modelName(b.product.model);
+        return modelName(a.product.model)===modelName(b.product.model)?(labeled?null:true):false;
       }
-      return a.product[field]===b.product[field];
+      return a.product[field]===b.product[field]?(labeled?null:true):false;
     }
   }
   // Older sales stored either the line ID or the product key in one field.
@@ -151,7 +172,7 @@ function postedOrders(units){
   const orders=new Map();
   for(const unit of units){
     const {sale}=unit;
-    const key=norm(sale?.orderRef);
+    const key=orderKey(sale?.orderRef);
     if(!key)continue;
     if(!orders.has(key))orders.set(key,[]);
     let product=sale.product;
@@ -168,6 +189,9 @@ function postedOrders(units){
 }
 function existingLine(previous,line,qty){
   if(!previous?.length)return null;
+  // Prefer the exact line ID when several lines contain the same model.
+  const exact=line.lineId&&previous.filter(s=>s.lineId&&norm(s.lineId)===norm(line.lineId));
+  if(exact?.length)return exact.length===qty?'posted':'changed';
   const matches=previous.map(s=>sameLine(s,line));
   if(matches.includes(null))return 'changed';
   const count=matches.filter(Boolean).length;
@@ -200,7 +224,7 @@ export function prepareOrders(state,rows){
   const allOptions=stock.map(u=>u.n),optionsByProduct=new Map();
   const groups=new Map(),taken=new Set();
   for(const row of rows){
-    const key=norm(row.order);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(row);
+    const key=orderKey(row.order);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(row);
   }
   const prepared=[];
   for(const [order,items] of groups){
@@ -219,7 +243,7 @@ export function prepareOrders(state,rows){
         optionsByProduct.set(product,{options:match.options===stock?allOptions:match.options.map(u=>u.n),specific:match.specific,exact:match.specific||match.exact});
       }
       const reason=status||existingLine(previous,orderLine(row),row.qty);
-      prepared.push({...row,...optionsByProduct.get(product),reason,verifyStatus:!reason&&!sold,selected:[]});
+      prepared.push({...row,zeroConfirmed:false,wipeChecks:{},...optionsByProduct.get(product),reason,verifyStatus:!reason&&!sold,selected:[]});
     }
   }
   for(const row of [...prepared].sort((a,b)=>Number(b.specific)-Number(a.specific))){
@@ -242,12 +266,14 @@ export function orderPlan(state,rows,confirmedStatus,costs={}){
     if(r.verifyStatus&&!confirmedStatus)why='status';
     else if(!r.qty||r.selected.length!==r.qty||r.specific&&r.qty!==1)why='selection';
     else if(cents(r.price)===null)why='price';
+    else if(cents(r.price)===0&&r.zeroConfirmed!==true)why='zero';
     for(const n of r.selected){
       const u=stock.get(n);
       if(!u||!r.options.includes(n)||seen.has(n))why='stock';
+      else if(!driveVerified(u.prep?.wipe)&&!driveVerified(r.wipeChecks?.[n]))why='wipe';
       else if(cents(u.unitPrice)===null&&cents(costs[n])===null)why='cost';
       seen.add(n);
-      if(u)entries.push({n,revision:u.revision,channel:'online',price:r.price,purchase:costs[n],orderRef:r.order,...orderLine(r)});
+      if(u)entries.push({n,revision:u.revision,channel:'online',price:r.price,zeroConfirmed:r.zeroConfirmed===true,verifiedWipe:r.wipeChecks?.[n],purchase:costs[n],orderRef:r.order,...orderLine(r)});
     }
     if(why)errors.set(r.row,why);
   }
@@ -257,7 +283,7 @@ export function orderPlan(state,rows,confirmedStatus,costs={}){
 export function postOrders(state,actor,entries,fileName,at){
   requireBoss(actor);
   const posted=postedOrders(state.units);
-  if(!entries.length||entries.some(e=>!text(e.orderRef)||existingLine(posted.get(norm(e.orderRef)),e,1)))throw Error('订单已登记或预览已失效，请重新导入核对|Order already posted or preview expired. Re-import to review.');
+  if(!entries.length||entries.some(e=>!orderKey(e.orderRef)||existingLine(posted.get(orderKey(e.orderRef)),e,1)))throw Error('订单已登记或预览已失效，请重新导入核对|Order already posted or preview expired. Re-import to review.');
   confirmSale(state,actor,entries.map(e=>({...e,channel:'online'})),at);
   const byId=new Map(state.units.map(u=>[u.n,u]));
   for(const e of entries){

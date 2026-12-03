@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {taskRecords,taskWorkingMilliseconds} from './task-hours.mjs';
 import {cleanState,connect} from './data.mjs';
 import {saveEmployee,receipt,saveReceipt} from './model.mjs';
 
@@ -77,4 +78,20 @@ test('full reset includes orphaned files, rejects stale edits and preserves sibl
   assert.equal(await db.source('live','orphan'),undefined);
   const next=await db.update('live',s=>{s.sellers.push('New test');},undefined,reset.lastCleanupRevision);
   assert.deepEqual(next.sellers,['New test']);
+});
+
+test('batch cleanup preserves surviving serial allocations after reload and on repeat cleanup',async()=>{
+  const db=await connect(false,{clean:true}),stamp=h=>'2026-12-02T'+h+':00:00Z';
+  let saved=await db.update('live',s=>{
+    s.receipts=['A','B','C'].map(id=>({id,seller:''}));
+    s.units=s.receipts.map(({id},i)=>({receipt:id,n:i+1,stage:'ready',history:[
+      {kind:'claim',from:'clean',by:'zhou',at:stamp('01')},
+      {kind:'complete',from:'clean',by:'zhou',at:stamp(['02','03','04'][i])}]}));
+  });
+  const hours=s=>taskRecords(s.units).map(r=>taskWorkingMilliseconds(r,Date.parse(stamp('05')),s.workCalendar)/3600000);
+  assert.deepEqual(hours(saved),[1,1,1]);
+  for(const [id,want] of [['A',[1,1]],['B',[1]]]){
+    await db.clearTestData('live','manager',{mode:'batches',ids:[id],revision:saved.revision});
+    saved=await db.read('live');assert.deepEqual(hours(saved),want);
+  }
 });

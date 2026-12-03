@@ -1,21 +1,23 @@
 import {computed,ref,watch} from 'vue';
 import {readManifestFile,prepareManifestReceipt,recognizeAttachment} from './manifest-file.mjs';
-import {intakeIntent,applyIntakeChanges,intakeIssues,intakeFingerprint} from './assistant-intake.mjs';
-import {attachmentSheetIndex,orderFileKind,parseOrders,prepareOrders,orderPlan} from './online-orders.mjs';
+import {intakeIntent,applyIntakeChanges,intakeIssues} from './assistant-intake.mjs';
+import {attachmentSheetIndex,orderKey,orderFileKind,parseOrders,prepareOrders,orderPlan} from './online-orders.mjs';
 import {recognizedOrderTable} from './attachment-orders.mjs';
 import {cents} from './pricing.mjs';
+import {driveVerified} from './sales.mjs';
 import {code} from './model.mjs';
 
 export function useChatReceipt({state,boss,busy,connected,recognition,provider,questionPending,post,postSales,message,saleMessage,showSource,openPosted,scroll,t}){
   const phase=ref('idle'),name=ref(''),sheets=ref([]),sheet=ref(0),preview=ref(null),error=ref('');
-  let generation=0,controller,prepared,source,fingerprint,rawOrderRows=null;
+  let generation=0,controller,prepared,source,rawOrderRows=null;
   const ordersMode=ref(false),orders=ref([]),paidOnly=ref(false),costs=ref({}),orderPage=ref(1);
+  const intakePage=ref(1);
   const pageOrders=computed(()=>orders.value.slice((orderPage.value-1)*10,orderPage.value*10));
   const processing=computed(()=>['reading','recognizing','posting','postingOrders'].includes(phase.value));
   const canAttach=computed(()=>boss.value&&connected.value&&!busy.value&&!questionPending()&&['idle','error'].includes(phase.value));
   const plan=computed(()=>orderPlan(state.value,orders.value,paidOnly.value,costs.value));
   const stockLabels=computed(()=>new Map(state.value.units.filter(u=>u.stage==='ready').map(u=>[u.n,{
-    value:u.n,label:[code(u.n),u.brand,u.model,u.serial].filter(Boolean).join(' · '),needsCost:cents(u.unitPrice)===null
+    value:u.n,needsWipe:!driveVerified(u.prep?.wipe),label:[code(u.n),u.brand,u.model,u.serial].filter(Boolean).join(' · '),needsCost:cents(u.unitPrice)===null
   }])));
   const optionsFor=row=>{
     const items=row.options.map(n=>stockLabels.value.get(n)).filter(Boolean);
@@ -36,9 +38,9 @@ export function useChatReceipt({state,boss,busy,connected,recognition,provider,q
       row.reason=next.reason;row.verifyStatus=next.verifyStatus;
     }
   });
-  function deferOrder(row,flag){for(const r of orders.value)if(r.order.toLowerCase()===row.order.toLowerCase())r.defer=flag;}
+  function deferOrder(row,flag){for(const r of orders.value)if(orderKey(r.order)===orderKey(row.order))r.defer=flag;}
   function orderMessage(key){
-    const labels={posted:['订单已登记，跳过','Order already posted, skipped'],excluded:['订单未付款、已取消或有退款，跳过','Unpaid, cancelled or refunded order, skipped'],
+    const labels={zero:['请确认零元出库','Confirm the zero-price sale'],wipe:['请核实所选设备的硬盘清除结果','Verify the drive status of each selected device'],posted:['订单已登记，跳过','Order already posted, skipped'],excluded:['订单未成交、已退货或已暂停，跳过','Unpaid, returned, refunded, cancelled or held order, skipped'],
       changed:['已出库订单与本次清单有差异，请核对原销售记录','This order differs from its posted sale. Review the original sales record'],
       noOrder:['订单号缺失，跳过','Missing order number, skipped'],duplicate:['同一订单的明细无法区分，请补充唯一订单行号后重导','Indistinguishable lines. Add unique order line IDs and re-import'],
       review:['交易状态待核对，跳过','Unverified sale status, skipped'],status:['请核实无状态订单是否已成交','Verify the sale status'],
@@ -55,9 +57,9 @@ export function useChatReceipt({state,boss,busy,connected,recognition,provider,q
     return doc.lines.some(row=>row.listed===''||row.listed==null)||doc.lines.reduce((sum,row)=>sum+Number(row.listed),0)!==Number(doc.quantity);
   });
   function reset(){
-    generation++;controller?.abort();controller=null;prepared=null;source=null;fingerprint='';rawOrderRows=null;
+    generation++;controller?.abort();controller=null;prepared=null;source=null;rawOrderRows=null;
     phase.value='idle';name.value='';sheets.value=[];sheet.value=0;preview.value=null;error.value='';
-    ordersMode.value=false;orders.value=[];paidOnly.value=false;costs.value={};orderPage.value=1;
+    ordersMode.value=false;orders.value=[];paidOnly.value=false;costs.value={};orderPage.value=1;intakePage.value=1;
   }
   function cancel(){
     if(phase.value==='idle'||phase.value==='posting'||phase.value==='postingOrders')return;
@@ -112,13 +114,10 @@ export function useChatReceipt({state,boss,busy,connected,recognition,provider,q
         orders.value=prepareOrders(state.value,rawOrderRows.map(r=>({...r,selected:[]})));
         phase.value='orders';scroll();return;
       }
-      fingerprint=await intakeFingerprint(prepared.file);
-      if(generation!==token||!boss.value)return;
       const recognized=detected?.receipt?{...detected.receipt,model:detected.model,provider:detected.provider}:undefined;
       const result=await prepareManifestReceipt({prepared,sheet:sheet.value,state:state.value,recognition:recognition.value,provider:provider.value,signal:controller.signal,
         recognized,method:tab&&recognition.value!=='ready'?'table':'ai'});
       if(generation!==token||!boss.value)return;
-      result.doc.manifest.fingerprint=fingerprint;
       preview.value=result.doc;source=result.source;phase.value='preview';scroll();
     }catch(e){if(generation===token){phase.value='error';error.value=translate(e);scroll();}}
     finally{if(generation===token)controller=null;}
@@ -204,6 +203,6 @@ export function useChatReceipt({state,boss,busy,connected,recognition,provider,q
     return true;
   }
   function openOriginal(){if(phase.value==='preview'&&source&&boss.value)showSource(preview.value,source);}
-  return {phase,name,sheets,sheet,preview,error,issues,quantityMismatch,processing,canRetry,canAttach,choose,acceptFile,drop,paste,recognize,confirm,cancel,reset,leave,handleText,openOriginal,openPosted,
+  return {intakePage,phase,name,sheets,sheet,preview,error,issues,quantityMismatch,processing,canRetry,canAttach,choose,acceptFile,drop,paste,recognize,confirm,cancel,reset,leave,handleText,openOriginal,openPosted,
     ordersMode,orders,paidOnly,costs,stockLabels,optionsFor,deferOrder,plan,orderMessage,pageOrders,orderPage,confirmOrders};
 }

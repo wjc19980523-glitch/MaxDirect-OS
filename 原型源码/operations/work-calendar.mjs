@@ -15,7 +15,7 @@ function hoursFor(rule){
   check(Number.isFinite(c)&&Number.isFinite(d)&&c!==d,'请填写有效的午休起止时间','Enter valid break times');
   if(c<a)c+=1440;if(d<=c%1440)d+=1440;else if(c>=1440)d+=1440;
   check(c>=a&&d<=b&&c<d&&d-c<b-a,'午休必须在上下班时间内，且不能占满整个班次','Break must fit inside the shift and leave working time');
-  return [[a,c],[d,b]].filter(([x,y])=>y>x);
+  return [[a,c],[d,b]];
 }
 
 function cleanHours(input){
@@ -105,7 +105,11 @@ function scheduledDay(calendar,rule,who,day){
   const exceptions=calendar.exceptions||[];
   const override=exceptions.find(e=>e.date===day&&e.employeeId===who)||exceptions.find(e=>e.date===day&&!e.employeeId);
   const works=override?override.working:rule.weekdays.includes(new Date(day+'T00:00Z').getUTCDay());
-  const value=works?hoursFor(override||rule).map(([a,b])=>[wallTime(day,a,rule.zone,'start'),wallTime(day,b,rule.zone,'end')]):[];
+  const segments=works?hoursFor(override||rule):[];
+  // Resolve both break boundaries against the first occurrence of a repeated hour.
+  // The outer end of the shift still includes the second occurrence.
+  const value=segments.flatMap(([a,b],i)=>b>a?[[wallTime(day,a,rule.zone,'start'),
+    wallTime(day,b,rule.zone,i===segments.length-1?'end':'start')]]:[]);
   cache.set(key,value);return value;
 }
 

@@ -19,6 +19,7 @@ async function providerFailure(response,name){
     code==='unsupported_country_region_territory'?['当前网络所在地区不在服务商支持范围内，请核对官方支持地区','The current network region is not supported. Check the provider’s supported regions']:
     code==='invalid_api_key'||response.status===401?['API Key 验证失败，请确认密钥来自该服务商且完整有效','API key authentication failed. Check that the complete, valid key belongs to this provider']:
     response.status===403?['密钥无效或没有权限，请检查 API Key 和项目访问权限','API key invalid or access denied. Check the key and project permissions']:
+    response.status===402?['请检查账户余额、账单和付款状态','Check your account balance, billing and payment status']:
     response.status===429?['额度不足或请求过于频繁，请检查用量并稍后重试','Quota or rate limit reached. Check usage and retry later']:
     response.status===404?['模型不可用，请核对模型名称和账号权限','Model unavailable. Check the model name and account access']:
     response.status===400?['无法处理此请求，请核对模型是否支持结构化输出及所用文件格式','Could not process the request. Check model support for structured output and the file format']:

@@ -22,7 +22,7 @@ export function useManifestImport({state,boss,form,modal,show,fail,clearError,re
     reset();show('import',{seller:''});
   }
   function example(){
-    reset();clearError();sheets.value=[{sheet:'Manifest',data:sampleManifest}];file.value={name:'示例卖家清单.csv'};
+    reset();clearError();sheets.value=[{sheet:'Manifest',data:sampleManifest}];file.value=new File([sampleManifest.map(r=>r.join(',')).join('\n')],'示例卖家清单.csv',{type:'text/csv'});
     if(!form.value.seller)form.value.seller='Demo Remarketing';
   }
   async function choose(event){

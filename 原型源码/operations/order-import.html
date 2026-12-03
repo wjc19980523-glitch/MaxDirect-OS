@@ -26,9 +26,12 @@
             <template #no-option><q-item><q-item-section>{{t('没有符合条件的待售设备','No matching ready devices')}}</q-item-section></q-item></template>
           </q-select>
           <q-input v-model.trim="r.price" dense outlined inputmode="decimal" :data-order-price="r.row" :label="t('每台成交价（AUD）','Unit sale price (AUD)')"/>
+          <q-checkbox v-if="cents(r.price)===0" v-model="r.zeroConfirmed" :label="t('确认此行按零元出库','Confirm zero-price sale for this line')"/>
+          <q-select v-for="n in r.selected.filter(n=>chatReceipt.stockLabels.get(n)?.needsWipe)" :key="'wipe'+n" v-model="r.wipeChecks[n]" dense outlined emit-value map-options :options="options({erased:M.wipes.erased,blank:M.wipes.blank})" :label="M.code(n)+' · '+t('核实硬盘处理结果','Verify drive status')"/>
           <q-input v-for="n in r.selected.filter(n=>chatReceipt.stockLabels.get(n)?.needsCost)" :key="n" v-model.trim="chatReceipt.costs[n]" dense outlined inputmode="decimal" :label="M.code(n)+' · '+t('收购价（AUD）','Purchase cost (AUD)')"/>
         </div>
         <div v-if="r.sourcePrice||r.total" class="text-caption text-grey-8">{{t('原单','Source')}} · <span v-if="r.sourcePrice">{{t('单价','Unit price')}} {{r.sourcePrice}} </span><span v-if="r.total">{{t('小计','Line total')}} {{r.total}} </span><span v-if="r.discount">{{t('折扣','Discount')}} {{r.discount}} </span>{{r.currency||''}}</div>
+        <div v-if="r.orderDiscount||r.priceMismatch" class="text-caption text-orange-10">{{t('订单含整单折扣或单价与行小计不符，请按实际成交金额填写。','Check the net sale price against the order discount or inconsistent line total.')}} {{r.orderDiscount}}</div>
         <div v-if="r.otherCurrency" class="text-caption text-orange-10">{{t('原单含外币，请核实每台的澳元成交价。','Check the AUD unit price against the foreign-currency order.')}}</div>
         <div v-if="!r.qty" class="text-caption text-negative">{{t('数量缺失或无效，请更正原表后重导。','Quantity missing or invalid. Correct the source and import again.')}}</div>
         <div v-if="chatReceipt.plan.errors.has(r.row)" class="text-caption text-orange-10">{{chatReceipt.orderMessage(chatReceipt.plan.errors.get(r.row))}}</div>

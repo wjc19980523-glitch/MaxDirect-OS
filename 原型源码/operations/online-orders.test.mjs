@@ -4,7 +4,7 @@ import {parseOrders,prepareOrders,orderPlan,postOrders,orderHeader,orderFileKind
 import {revenueReport} from './sales.mjs';
 
 const at='2026-12-02T12:10:00+11:00';
-const unit=n=>({n,revision:1,stage:'ready',wh:'stock',history:[],brand:'Dell',model:'5420',spec:{ram:'16GB'},serial:'00'+n,unitPrice:'100.00'});
+const unit=n=>({n,revision:1,stage:'ready',prep:{wipe:'erased'},wh:'stock',history:[],brand:'Dell',model:'5420',spec:{ram:'16GB'},serial:'00'+n,unitPrice:'100.00'});
 const state=()=>({units:[1,2,3,4].map(unit),zone:'Australia/Sydney'});
 const header=['订单号','设备编号','型号','数量','成交单价','订单状态'];
 const read=(s,lines)=>prepareOrders(s,parseOrders([header,...lines]));
@@ -58,7 +58,8 @@ test('unrecognized exports, missing price/cost and inconsistent duplicate select
   const rows=read(s,[['001','AU-1001','','1','','已付款'],['002','AU-1001','','1','15','已付款']]);
   assert.equal(orderPlan(s,rows,false).errors.get(2),'cost');rows[0].price='0';
   rows[1].selected=[1];assert.equal(orderPlan(s,rows,false,{1:'50'}).errors.get(3),'stock');
-  rows[1].defer=true;assert.equal(orderPlan(s,rows,false,{1:'50'}).errors.size,0);
+  rows[1].defer=true;assert.equal(orderPlan(s,rows,false,{1:'50'}).errors.get(2),'zero');
+  rows[0].zeroConfirmed=true;assert.equal(orderPlan(s,rows,false,{1:'50'}).errors.size,0);
 });
 
 test('purchase and ambiguous exports stay separate from positively identified online sales',()=>{
@@ -132,4 +133,43 @@ test('placeholders, negated refund wording, suffix AUD, line discounts and multi
   assert.deepEqual(second.map(r=>r.reason),['posted',null]);
   postOrders(s,'manager',orderPlan(s,second,false).entries,'p2.csv',at);
   assert.equal(revenueReport(s.units).rows.length,2);
+});
+
+test('order references keep leading zeros and deduplicate spreadsheet and platform formatting at posting',()=>{
+  const s=state(),head=['Order ID','Order line ID','Model','Qty','Unit price','Payment status'];
+  const rows=(order,line)=>prepareOrders(s,parseOrders([head,[order,line,'5420',1,500,'paid']]));
+  const id='0001234567890123456789',stale=orderPlan(s,rows('#'+id,'1'),false).entries;
+  postOrders(s,'manager',orderPlan(s,rows(id,'L-88'),false).entries,'original.csv',at);
+  for(const alias of ['#'+id,id+'.0',"'"+id,'="'+id+'"'])assert.equal(rows(alias,'L-88')[0].reason,'posted');
+  assert.equal(rows(id,'1')[0].reason,'changed');
+  assert.throws(()=>postOrders(s,'manager',[{...stale[0],n:2}],'again.csv',at),/已登记/);
+  assert.equal(rows(id.slice(3),'L-88')[0].reason,null);
+  assert.equal(revenueReport(s.units).proceeds,50000);
+});
+
+test('order-level currency and discounts reach continuation lines and conflicting line amounts need review',()=>{
+  const head=['Name','Lineitem SKU','Lineitem quantity','Lineitem price','Currency','Discount Amount','Financial Status'];
+  const rows=parseOrders([head,['#1','5420',1,300,'USD','','paid'],['','T14',1,350,'','',''],
+    ['#2','5420',1,500,'AUD',100,'paid'],['#2','T14',1,500,'','',''],['#3','5420',1,400,'AUD',0,'paid']]);
+  assert.deepEqual(rows.map(r=>r.price),['','','','','400.00']);
+  assert.equal(rows[1].order,'#1');assert.equal(rows[1].otherCurrency,true);assert.equal(rows[3].orderDiscount,'100');
+  const [bad,good]=parseOrders([['Order ID','Model','Qty','Unit price','Line total'],['A','T14',2,500,900],['B','T14',2,500,1000]]);
+  assert.equal(bad.priceMismatch,true);assert.equal(bad.price,'');assert.equal(good.price,'500.00');
+});
+
+test('returned or held paid orders do not dispatch; a pending drive and zero price need explicit checks',()=>{
+  const s=state();
+  for(const status of ['Returned','Return requested','On hold']){
+    const [r]=prepareOrders(s,parseOrders([['Order ID','Model','Qty','Unit price','Payment status','Order status'],['A','5420',1,500,'Paid',status]]));
+    assert.equal(r.reason,'excluded');assert.deepEqual(r.selected,[]);
+  }
+  s.units[0].prep.wipe='pending';
+  const rows=read(s,[['A','AU-1001','',1,0,'paid']]);
+  assert.ok(orderPlan(s,rows,false).errors.size);
+  rows[0].zeroConfirmed=true;assert.equal(orderPlan(s,rows,false).errors.get(2),'wipe');
+  rows[0].wipeChecks[1]='blank';const plan=orderPlan(s,rows,false);
+  assert.equal(plan.errors.size,0);
+  postOrders(s,'manager',plan.entries,'gift.csv',at);
+  assert.equal(s.units[0].prep.wipe,'blank');assert.equal(s.units[0].sale.priceCents,0);
+  assert.equal(s.units[0].history.at(-2).kind,'driveVerified');
 });

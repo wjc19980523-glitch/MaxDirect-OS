@@ -74,12 +74,12 @@ test('sales fix cost at dispatch, leave stock, and cannot be counted twice', () 
   assert.equal(revenueReport(s.units,'2026-11').rows.length,0);
   u.unitPrice = 500; // The ledger uses the recorded cost even if master data changes later.
   const totals = revenueReport(s.units,'2026-12');
-  assert.deepEqual([totals.proceeds,totals.cost,totals.spread],[18055,30444,-12389]);
+  assert.deepEqual([totals.proceeds,totals.cost,totals.spread],[18055,27000,-8945]);
 });
 
 test('online and offline dispatch reduce stock once and reports filter by recorded channel',()=>{
   const s=makeState(),first=ready(s),second=s.units.find(u=>u.n!==first.n);
-  second.stage='ready';second.wh='stock';
+  second.stage='ready';second.wh='stock';second.prep.wipe='blank';
   const entries=[sell(first,'500','online'),sell(second,'400','offline')];
   const before=structuredClone(s);
   assert.throws(()=>confirmSale(s,owner,[entries[0],{...entries[1],channel:''}],at));assert.deepEqual(s,before);
@@ -97,7 +97,7 @@ test('online and offline dispatch reduce stock once and reports filter by record
 
 test('multiple selling prices and missing historical costs are recorded per device', () => {
   const s = makeState(), first = ready(s), second = s.units.find(u=>u.n!==first.n);
-  second.stage='ready';second.wh='stock';delete second.unitPrice;
+  second.stage='ready';second.wh='stock';second.prep.wipe='blank';delete second.unitPrice;
   const entries=[sell(first,'450.25'),sell(second,'100.50')];
   assert.throws(()=>confirmSale(s,owner,entries,at),/补录/);
   assert.equal(first.stage,'ready');
@@ -105,5 +105,16 @@ test('multiple selling prices and missing historical costs are recorded per devi
   confirmSale(s,owner,entries,at);
   assert.equal(cents(second.unitPrice),0);
   const totals=revenueReport(s.units);
-  assert.deepEqual([totals.rows.length,totals.proceeds,totals.cost,totals.spread],[2,55075,30444,24631]);
+  assert.deepEqual([totals.rows.length,totals.proceeds,totals.cost,totals.spread],[2,55075,27000,28075]);
+});
+
+test('large receipts require confirmation for the current quantity; duplicate serials are rejected atomically',()=>{
+  const state=emptyState(),d=receipt(state,at);Object.assign(d,{quantity:1001,total:'100'});
+  for(const confirmedQuantity of [null,1002])assert.throws(()=>saveReceipt(state,owner,{...d,confirmedQuantity},true,at),/再次核实/);
+  assert.equal(state.warehouses.length,0);
+  d.quantity=2;d.lines=['Ab12','ab12'].map(serial=>({brand:'Dell',model:'T14',serial,listed:1}));
+  assert.throws(()=>saveReceipt(state,owner,d,true,at),/序列号重复/);assert.equal(state.units.length,0);
+  d.lines[1].serial='Ab13';saveReceipt(state,owner,d,true,at);assert.deepEqual(state.units.map(u=>u.serial),['Ab12','Ab13']);
+  const large={...receipt(state,at),quantity:1001,confirmedQuantity:1001,total:100};saveReceipt(state,owner,large,true,at);
+  assert.equal(state.units.length,1003);
 });

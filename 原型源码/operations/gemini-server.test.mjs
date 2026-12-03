@@ -91,3 +91,9 @@ test('timeout aborts the upstream request and leaves recognition retryable',asyn
   })});
   const response=await post(url);assert.equal(response.status,504);assert.match((await response.json()).error,/超时/);assert.equal(aborted,true);
 });
+
+test('billing failures ask the operator to check payment status',async t=>{
+  const url=await start(t,{apiKey:'test',send:async()=>Response.json({}, {status:402})});
+  const response=await post(url,'source','application/pdf');
+  assert.match((await response.json()).error,/账户余额.*HTTP 402/);
+});

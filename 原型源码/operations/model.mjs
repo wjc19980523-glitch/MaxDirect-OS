@@ -1,3 +1,4 @@
+import {duplicateManifest} from './manifest-fingerprint.mjs';
 import {cents,receivedCost} from './pricing.mjs';
 
 export const stages = {
@@ -124,6 +125,7 @@ export function dayBounds(day,zone){
 }
 export function mayWork(s,actor,k){check(access(s,actor,k)==='edit','当前身份没有编辑权限','Edit permission required');}
 export function requireBoss(actor){check(actor==='manager','仅老板可操作','Owner access required');}
+export const largeReceiptThreshold=1000;
 export function saveReceipt(s,actor,doc,post,now){
   requireBoss(actor);
   const old=s.receipts.find(r=>r.id===doc.id);
@@ -137,8 +139,25 @@ export function saveReceipt(s,actor,doc,post,now){
     const qty=Number(d.quantity);
     check(Number.isSafeInteger(qty)&&qty>0,'请输入大于零的电脑总数','Enter a positive whole number of computers');
     check(qty<=100000,'本机单次最多可生成 100000 个设备编号，请分批入库','Split receipts over 100,000 devices');
+    check(qty<=largeReceiptThreshold||Number(d.confirmedQuantity)===qty,'请再次核实本批台数后勾选确认','Verify and confirm the large batch quantity');
+    check(!duplicateManifest(s.receipts,d),'这份清单已入库，请核对已登记批次','This manifest has already been received');
     check(cost!==null,'请输入整批收购总金额','Enter the batch purchase total');
     check(d.date,'请选择收货日期','Select a receiving date');
+    const rows=d.lines||[],count=l=>Number(l.actual!==''&&l.actual!=null?l.actual:l.listed);
+    const matched=rows.every(l=>Number.isSafeInteger(count(l))&&count(l)>=0)&&rows.reduce((n,l)=>n+count(l),0)===qty;
+    const serials=new Set(s.units.filter(u=>u.serial).map(u=>(u.brand+'|'+u.serial).toLowerCase()));
+    for(const l of rows){
+      const serial=String(l.serial||'').trim(),key=(String(l.brand||'').trim()+'|'+serial).toLowerCase();
+      if(!serial||count(l)!==1)continue;
+      check(!serials.has(key),'序列号重复，请核对清单：'+serial,'Duplicate serial in manifest or inventory: '+serial);
+      serials.add(key);
+    }
+    const rowCosts=rows.map(l=>{
+      const n=count(l),unit=cents(l.unitPrice),sourceTotal=cents(l.sourceTotal);
+      if(sourceTotal!==null&&n===Number(l.listed))return sourceTotal;
+      return unit===null?null:unit*n;
+    });
+    const useRowCosts=matched&&rowCosts.every(Number.isSafeInteger)&&rowCosts.reduce((a,b)=>a+b,0)===cost;
     if(!s.warehouses.length&&!d.wh){
       d.wh=id();s.warehouses.push({id:d.wh,code:'WH-001',name:'收货仓',en:'Receiving warehouse',location:'',purpose:''});
       s.routes=Object.fromEntries(physicalStages.map(k=>[k,d.wh]));
@@ -148,19 +167,15 @@ export function saveReceipt(s,actor,doc,post,now){
     }
     d.quantity=qty;d.at=now;d.by=actor;
     // Reuse manifest identities only if the source rows account for the entire received batch.
-    const rows=d.lines||[],count=l=>Number(l.actual!==''&&l.actual!=null?l.actual:l.listed);
-    const matched=rows.every(l=>Number.isSafeInteger(count(l))&&count(l)>=0)&&rows.reduce((n,l)=>n+count(l),0)===qty;
-    const base=Math.floor(cost/qty),extra=cost%qty;
-    const serials=new Set(s.units.filter(u=>u.serial).map(u=>(u.brand+'|'+u.serial).toLowerCase()));
     let offset=0;
-    for(const l of matched?rows:[{}]){
+    for(const [rowIndex,l] of (matched?rows:[{}]).entries()){
       const length=matched?count(l):qty;
       for(let i=0;i<length;i++,offset++){
-        const brand=String(l.brand||'').trim(),candidate=length===1?String(l.serial||'').trim():'';
-        const key=(brand+'|'+candidate).toLowerCase(),serial=candidate&&!serials.has(key)?candidate:'';
-        if(serial)serials.add(key);
+        const brand=String(l.brand||'').trim(),serial=length===1?String(l.serial||'').trim():'';
+        const amount=useRowCosts?rowCosts[rowIndex]:cost,divisor=useRowCosts?length:qty,index=useRowCosts?i:offset;
+        const deviceCost=Math.floor(amount/divisor)+(index<amount%divisor?1:0);
         s.units.push({n:s.next++,receipt:d.id,type:types[l.type]?l.type:'',brand,model:String(l.model||'').trim(),declared:l.declared||'',serial,
-          unitPrice:((base+(offset<extra?1:0))/100).toFixed(2),costBasis:'batch',stage:'inspect',wh:d.wh,owner:'',revision:0,spec:{},prep:emptyPrep(),
+          unitPrice:(deviceCost/100).toFixed(2),costBasis:useRowCosts?'manifest':'batch',stage:'inspect',wh:d.wh,owner:'',revision:0,spec:{},prep:emptyPrep(),
           history:[{at:now,by:actor,kind:'receive',to:'inspect',wh:d.wh}]});
       }
     }
@@ -188,7 +203,7 @@ export function claim(s,actor,stage,entries,now){
   }
 }
 export function formFor(u,stage){
-  return {n:u.n,revision:u.revision,result:Object.keys(moves[stage])[0],type:u.type||'',brand:u.brand||'',model:u.model||'',serial:u.serial||'',spec:{...u.spec},prep:{...u.prep},
+  return {n:u.n,revision:u.revision,result:Object.keys(moves[stage])[0],type:u.type||'',brand:u.brand||'',model:u.model||'',serial:u.serial||'',spec:{...u.spec},prep:{...emptyPrep(),...u.prep},
     faults:[],other:'',note:'',replaced:false};
 }
 export function complete(s,actor,stage,entries,now){
@@ -204,13 +219,13 @@ export function complete(s,actor,stage,entries,now){
     if(stage==='inspect'){
       nextBrand=String(e.brand??u.brand??'').trim();nextModel=String(e.model??u.model??'').trim();nextType=e.type??u.type;
       if(e.result==='pass')check(types[nextType]&&nextBrand&&nextModel,'初检合格前请补齐类型、品牌和型号','Enter type, brand and model before passing');
-      nextSerial=String(e.serial||'').trim();
+      nextSerial=String(e.serial??u.serial??'').trim();
     }
     if(['inspect','refine','repair'].includes(stage)){
       const resolvedType=stage==='inspect'?nextType:u.type;
       for(const k of Object.keys(specs)){
         if(resolvedType==='desktop'&&['screen','battery'].includes(k))spec[k]='';
-        else spec[k]=String(e.spec?.[k]||'').trim();
+        else spec[k]=String(e.spec?.[k]??u.spec?.[k]??'').trim();
       }
     }
     if(stage==='inspect'&&e.result==='pass')check(spec.cpu&&spec.ram&&spec.disk,'初检合格前请补齐 CPU、内存和存储','Enter CPU, memory and storage before passing');
@@ -222,13 +237,14 @@ export function complete(s,actor,stage,entries,now){
     if(['repair','refine'].includes(stage)||['finishIssue','resume'].includes(e.result))check(note,'请填写处理项目或原因','Enter the work performed or reason');
     if(e.result==='finishIssue')check(u.history.some(h=>h.result==='refined'),'该设备尚无精修记录','No previous premium refurbishment');
     let nextPrep={...u.prep};
-    if(['inspect','recheck'].includes(stage)&&e.prep){
+    if(['inspect','recheck','clean'].includes(stage)&&e.prep){
       check(wipes[e.prep?.wipe]&&systems[e.prep?.system],'请选择当前盘处理结果','Select the current drive status');
       nextPrep={...nextPrep,wipe:e.prep.wipe,system:e.prep.system};
     }
     if(['repair','refine'].includes(stage)&&e.replaced){
       check(spec.disk,'换盘后请填写当前存储配置','Enter the new drive specification');nextPrep=emptyPrep(nextPrep.drive+1);
     }
+    if(to==='ready')check(['erased','blank'].includes(nextPrep.wipe),'请先确认当前硬盘已清除或为空白盘','Verify drive erasure or a blank drive before moving to ready stock');
     if(to!=='scrap')check(s.warehouses.some(w=>w.id===s.routes[to]),'请先在仓库管理设置接收工序用仓','Assign a warehouse to the destination stage first');
     if(stage==='inspect'&&nextSerial){
       const key=(nextBrand+'|'+nextSerial).toLowerCase();

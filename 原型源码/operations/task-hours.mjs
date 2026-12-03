@@ -6,6 +6,45 @@ const timedStages=new Set(Object.values(roleStages).flat());
 
 export const taskRecordId=(n,historyIndex)=>n+'-'+historyIndex;
 
+// Preserve the surviving part of a shared timeline when a test batch is removed.
+function spansBefore(spans,through,removedIds){
+  const result=[];
+  for(const span of spans||[]){
+    if(Date.parse(span.start)>=through)continue;
+    const end=Math.min(Date.parse(span.end)||through,through);
+    if(end<=Date.parse(span.start))continue;
+    result.push({...span,end:new Date(end).toISOString(),afterTaskId:removedIds.has(span.afterTaskId)?null:span.afterTaskId});
+  }
+  return result;
+}
+export function retainBatchTiming(units,removed,now=Date.now()){
+  const kept=units.filter(u=>!removed.has(u.receipt));
+  const byNumber=new Map(kept.map(u=>[u.n,u]));
+  const records=taskRecords(units),cutoffs=new Map(),removedIds=new Set();
+  for(const r of records){
+    if(byNumber.has(r.n))continue;
+    removedIds.add(r.id);
+    if(!r.start)continue;
+    const end=r.end?Date.parse(r.end):now;
+    cutoffs.set(r.by,Math.max(cutoffs.get(r.by)||0,end));
+  }
+  if(!cutoffs.size)return kept;
+  const recalculated=new Map(taskRecords(kept).map(r=>[r.id,r]));
+  for(const r of records){
+    const u=byNumber.get(r.n),cutoff=cutoffs.get(r.by);
+    if(!u||!cutoff||!r.timingSpans||Date.parse(r.start)>=cutoff)continue;
+    const through=Math.min(cutoff,r.end?Date.parse(r.end):Infinity);
+    const before=spansBefore(r.timingSpans,through,removedIds);
+    const after=spansBefore(recalculated.get(r.id)?.timingSpans,through,new Set());
+    // A queued task can claim this past interval retroactively when submitted later.
+    if(r.status!=='active'&&JSON.stringify(before)===JSON.stringify(after))continue;
+    const saved=u.retainedTiming||={};
+    if(saved[r.id]?.through>through)continue;
+    saved[r.id]={through,spans:before};
+  }
+  return kept;
+}
+
 // Match each claim with its own completion or release, including repeated visits.
 export function taskRecords(units){
   const records=[];
@@ -47,7 +86,23 @@ export function taskRecords(units){
         correctionRevision:corrections.at(-1).id});
     }
   }
-  return assignSerialTiming(records);
+  assignSerialTiming(records);
+  const preserved=new Map(units.filter(u=>u.retainedTiming).map(u=>[u.n,u.retainedTiming]));
+  for(const r of records){
+    const saved=preserved.get(r.n)?.[r.id];
+    if(!saved||!r.timingSpans)continue;
+    const cutoff=new Date(saved.through).toISOString();
+    const later=r.timingSpans.filter(p=>!p.end||Date.parse(p.end)>saved.through)
+      .map(p=>Date.parse(p.start)<saved.through?{...p,start:cutoff}:p);
+    r.timingSpans=[...saved.spans,...later];
+    r.timingStart=r.timingSpans[0]?.start||null;
+    r.sharedTiming=r.timingSpans.some(p=>p.share<1);
+    if(r.status==='active'&&r.timingState==='current'&&r.activeStart&&Date.parse(r.activeStart)<saved.through){
+      const last=saved.spans.at(-1);
+      r.activeStart=last?.end===cutoff?last.start:cutoff;
+    }
+  }
+  return records;
 }
 
 export function taskMilliseconds(record,now){

@@ -1,5 +1,6 @@
 import readWorkbook from 'read-excel-file/browser';
-import {manifestBatch,parseCsv,recognizedBatch} from './manifest.mjs';
+import {manifestBatch,manifestMetadata,parseCsv,recognizedBatch} from './manifest.mjs';
+import {intakeFingerprint,sourceFingerprint} from './manifest-fingerprint.mjs';
 import {receipt} from './model.mjs';
 
 const media={pdf:'application/pdf',xls:'application/vnd.ms-excel',jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp',txt:'text/plain'};
@@ -82,10 +83,12 @@ export async function prepareManifestReceipt({prepared,sheet=0,state,recognition
     if(!summary)throw Error('未匹配到批次数据|No batch data matched');
   }
   const now=new Date().toISOString(),doc=receipt(state,now);
-  doc.batch=data?.batch||'IMP-'+doc.date.replaceAll('-','')+'-'+doc.id.slice(-6).toUpperCase();
-  doc.seller=seller.trim()||data?.seller||'';
+  const metadata=source.kind==='table'?manifestMetadata(source.rows):{};
+  doc.batch=data?.batch||metadata.batch||'IMP-'+doc.date.replaceAll('-','')+'-'+doc.id.slice(-6).toUpperCase();
+  doc.seller=seller.trim()||data?.seller||metadata.seller||'';
   Object.assign(doc,summary);
-  doc.manifest={name:prepared.file.name,sheet:source.sheet||'',method};
+  doc.manifest={name:prepared.file.name,sheet:source.sheet||'',method,fingerprint:await intakeFingerprint(prepared.file)};
+  if(source.kind==='table')doc.manifest.tableFingerprint=await sourceFingerprint(source);
   if(data)Object.assign(doc.manifest,{provider:data.provider||provider,model:data.model||'',recognizedAt:now});
   return {doc,source};
 }

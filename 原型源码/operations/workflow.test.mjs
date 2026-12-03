@@ -21,17 +21,18 @@ test('initial failed inspection, repair, outstanding specs and independent routi
   complete(s,'zhou','inspect',[f],now);assert.equal(u.stage,'repair');
   handle(s,u,'chen','fixed',{note:'Power switch replaced'});assert.equal(u.stage,'inspect');
   handle(s,u,'gu','pass',{spec:{cpu:'i5',ram:'8G',disk:'512G'}});assert.equal(u.stage,'triage');
-  handle(s,u,'manager','skip');handle(s,u,'lin','cleaned');
+  handle(s,u,'manager','skip');handle(s,u,'lin','cleaned',{prep:{...u.prep,wipe:'blank'}});
   assert.equal(u.stage,'ready');assert.equal(u.history.filter(e=>e.from==='inspect'&&e.kind==='complete').length,2);
   assert.ok(u.history.find(e=>e.from==='inspect'&&e.rework));assert.equal(s.units.length,9);
 });
-test('premium rework and replacement drive history do not block release from finishing',()=>{
+test('premium rework and replacement drive needs verification before release from finishing',()=>{
   const s=fresh(),u=s.units[3];handle(s,u,'xu','refined',{note:'New SSD',replaced:true,spec:{...u.spec,disk:'1 TB'}});
   assert.deepEqual(u.prep,emptyPrep(2));handle(s,u,'gu','finishIssue',{note:'Finish not even'});assert.equal(u.stage,'refine');
   handle(s,u,'xu','refined',{note:'Finished enclosure'});handle(s,u,'gu','pass');
   assert.throws(()=>claim(s,'gu','prep',[u],now));
   claim(s,'lin','clean',[u],now);assert.throws(()=>complete(s,'lin','clean',[{...formFor(u,'clean'),result:'functional'}],now));
-  complete(s,'lin','clean',[formFor(u,'clean')],now);assert.equal(u.stage,'ready');
+  assert.throws(()=>complete(s,'lin','clean',[formFor(u,'clean')],now),/空白盘/);
+  complete(s,'lin','clean',[{...formFor(u,'clean'),prep:{...u.prep,wipe:'blank'}}],now);assert.equal(u.stage,'ready');
   const log=u.history.find(h=>h.replaced);assert.equal(log.before.disk,'256 GB SSD');assert.equal(log.spec.disk,'1 TB');
 });
 test('functional reinspection returns to repair and scrap needs owner confirmation',()=>{
@@ -59,7 +60,7 @@ test('upgrade retires the verification queue and leaves posted costs and histori
   assert.equal(u.stage,'clean');assert.equal(u.wh,s.routes.clean);assert.equal(u.unitPrice,27.50);
   assert.deepEqual(u.history,history);assert.deepEqual(s.receipts,receipts);
   assert.ok(!('prep' in s.routes)&&!s.policy&&!('prepOwner' in u));
-  handle(s,u,'lin','cleaned');assert.equal(u.stage,'ready');
+  handle(s,u,'lin','cleaned',{prep:{...u.prep,wipe:'blank'}});assert.equal(u.stage,'ready');
 });
 
 test('changing a device from laptop to desktop clears screen and battery specs, and failed claim/complete mutate nothing',()=>{
@@ -75,4 +76,16 @@ test('changing a device from laptop to desktop clears screen and battery specs, 
   handle(s,u,'chen','fixed',{note:'Fixed'});
   handle(s,u,'zhou','pass',{type:'desktop',brand:'Dell',model:'OptiPlex',spec:{cpu:'i5',ram:'16GB',disk:'256GB'}});
   assert.equal(u.type,'desktop');assert.equal(u.spec.screen,'');assert.equal(u.spec.battery,'');
+});
+
+test('v2 and v3 workspaces can derive missing roles and omitted work fields preserve recorded hardware',()=>{
+  for(const version of [2,3]){
+    const upgraded=upgradeWorkflow({version,units:[],routes:{},receipts:[],policy:{zhou:{refine:'edit'}}});
+    assert.equal(upgraded.roles.zhou,'refine');assert.equal(upgraded.version,6);
+  }
+  const s=fresh(),u=s.units[2];u.stage='repair';u.owner='chen';u.serial='0001';u.spec={cpu:'i5',ram:'16G',disk:'256G'};
+  complete(s,'chen','repair',[{n:u.n,revision:u.revision,result:'fixed',note:'Power fixed'}],now);
+  assert.equal(u.spec.cpu,'i5');claim(s,'zhou','inspect',[u],now);
+  complete(s,'zhou','inspect',[{n:u.n,revision:u.revision,result:'pass',type:'laptop',brand:'Dell',model:'T14'}],now);
+  assert.equal(u.serial,'0001');assert.equal(u.spec.disk,'256G');
 });
