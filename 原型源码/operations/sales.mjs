@@ -4,6 +4,11 @@ import {cents} from './pricing.mjs';
 export const saleChannels={online:['线上出售','Online sale'],offline:['线下出售','Offline sale']};
 export const recordedSaleChannel=unit=>Object.hasOwn(saleChannels,unit.sale?.channel)?unit.sale.channel:'unknown';
 
+export function salesForUnit(unit) {
+  const history = unit.saleHistory ?? [];
+  return unit.sale ? [...history, unit.sale] : history;
+}
+
 export const driveVerified=wipe=>wipe==='erased'||wipe==='blank';
 
 export function saleEntry(unit) {
@@ -50,9 +55,12 @@ export function confirmSale(state, actor, entries, at) {
 }
 
 export function revenueReport(units, month = '', channel = 'all', range = null) {
-  const rows = units.filter(u => u.sale && (!month || u.sale.day.slice(0, 7) === month) &&
-    (!range || (range.start && range.end && u.sale.day>=range.start && u.sale.day<=range.end)) && (channel==='all'||recordedSaleChannel(u)===channel))
-    .sort((a, b) => b.sale.at.localeCompare(a.sale.at) || a.n - b.n);
+  const rows = units.flatMap(unit => salesForUnit(unit).map((sale, index) => ({
+    ...unit, sale, saleSequence: index + 1, saleRowKey: unit.n + '/' + (index + 1)
+  }))).filter(row => (!month || row.sale.day.slice(0, 7) === month) &&
+    (!range || (range.start && range.end && row.sale.day >= range.start && row.sale.day <= range.end)) &&
+    (channel === 'all' || recordedSaleChannel(row) === channel))
+    .sort((a, b) => b.sale.at.localeCompare(a.sale.at) || a.n - b.n || b.saleSequence - a.saleSequence);
   let proceeds = 0, cost = 0;
   for (const unit of rows) {
     proceeds += unit.sale.priceCents;

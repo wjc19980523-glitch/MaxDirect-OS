@@ -4,7 +4,7 @@ import {taskRecords,taskRange,taskWorkingMilliseconds,periodRange} from './opera
 import {batchReport} from './operations/report-data.mjs';
 import {overdueTasks,reminderSettings} from './operations/task-reminders.mjs';
 import {cents} from './operations/pricing.mjs';
-import {saleChannels,recordedSaleChannel} from './operations/sales.mjs';
+import {revenueReport,saleChannels,recordedSaleChannel} from './operations/sales.mjs';
 
 export const entities=['overview','devices','batches','employees','warehouses','history','sales','settings'];
 export const periods=['all','today','yesterday','week','lastWeek','month','lastMonth','custom'];
@@ -59,11 +59,12 @@ export function queryBusiness(s,input,now=Date.now()){
   const matchWarehouse=id=>matches(q.warehouse,id,warehouse(id),warehouses.get(id)?.code);
   const inRange=day=>!!day&&day>=range.start&&day<=range.end;
   const eventInRange=at=>{try{return inRange(siteDay(at,s.zone));}catch{return false;}};
+  const salesQuery=q.entity==='sales';
   function unitMatch(u,{current=true,search=true}={}){
     return (!q.asset||norm(code(u.n))===norm(q.asset)||norm(u.serial)===norm(q.asset))&&matchBatch(u.receipt)&&has(u.brand,q.brand)&&has(u.model,q.model)&&
       (q.saleChannel==='all'||u.sale&&recordedSaleChannel(u)===q.saleChannel)&&
-      (!q.config||q.config.split(/\s+/).every(term=>has(Object.values(u.spec||{}).join(' '),term)))&&matchWarehouse(u.wh||u.sale?.wh)&&
-      (!search||matches(q.search,code(u.n),u.serial,u.brand,u.model,Object.values(u.spec||{}).join(' '),batches.get(u.receipt)?.batch))&&
+      (!q.config||q.config.split(/\s+/).every(term=>has(Object.values(u.spec||{}).join(' '),term)))&&matchWarehouse(salesQuery?u.sale?.wh:u.wh||u.sale?.wh)&&
+      (!search||matches(q.search,code(u.n),u.serial,u.brand,u.model,Object.values(u.spec||{}).join(' '),batches.get(u.receipt)?.batch,salesQuery?u.sale?.orderRef:''))&&
       (!current||(!q.stage||u.stage===q.stage)&&matchPerson(q.entity==='sales'?u.sale?.by:u.owner)&&(q.claim==='all'||(q.claim==='claimed')===!!u.owner)&&
       (q.inventory==='all'||(q.inventory==='inStock'?!['sold','scrap'].includes(u.stage):u.stage===q.inventory)));
   }
@@ -79,14 +80,21 @@ export function queryBusiness(s,input,now=Date.now()){
     data={source:report('overview'),scope:'全部当前业务记录 / All current business records',devices:s.units.length,inStock:stock.length,ready:s.units.filter(u=>u.stage==='ready').length,
       byStage:group(s.units,u=>u.stage),unclaimedByStage:group(stock.filter(u=>!u.owner&&u.stage!=='ready'),u=>u.stage),postedBatches:s.receipts.filter(r=>r.posted).length,draftBatches:s.receipts.filter(r=>!r.posted).length,
       activeEmployees:s.employees.filter(p=>!p.deletedAt).length,warehouses:s.warehouses.length};
-  }else if(q.entity==='devices'||q.entity==='sales'){
-    const rows=s.units.filter(u=>unitMatch(u)&&(q.entity!=='sales'||u.sale)&&(q.period==='all'||inRange(q.entity==='sales'?u.sale?.day:batches.get(u.receipt)?.date))).sort((a,b)=>
-      (q.sort==='newest'?String(q.entity==='sales'?b.sale?.at:batches.get(b.receipt)?.date||'').localeCompare(String(q.entity==='sales'?a.sale?.at:batches.get(a.receipt)?.date||'')):0)||a.n-b.n);
-    const costs=rows.map(u=>cents(u.unitPrice));
-    data={source:report(q.entity==='sales'?'revenue':'batches'),dateBasis:q.entity==='sales'?'sale date':'receiving date',...page(rows,device),
-      summary:{total:rows.length,byStage:group(rows,u=>u.stage),byBrand:group(rows,u=>u.brand),byModel:group(rows,u=>u.model),byWarehouse:group(rows,u=>['sold','scrap'].includes(u.stage)?u.stage:warehouse(u.wh)),
+  }else if(q.entity==='devices'||salesQuery){
+    const rows=salesQuery
+      ?revenueReport(s.units,'',q.saleChannel,q.period==='all'?null:range).rows.filter(u=>unitMatch(u))
+      :s.units.filter(u=>unitMatch(u)&&(q.period==='all'||inRange(batches.get(u.receipt)?.date)));
+    // The sales report already orders transactions by newest dispatch.
+    if(q.sort!=='newest')rows.sort((a,b)=>a.n-b.n);
+    else if(!salesQuery)rows.sort((a,b)=>(batches.get(b.receipt)?.date||'').localeCompare(batches.get(a.receipt)?.date||'')||a.n-b.n);
+    const costs=rows.map(u=>salesQuery?u.sale.costCents:cents(u.unitPrice));
+    const render=u=>salesQuery?{...device(u),saleRowKey:u.saleRowKey,saleSequence:u.saleSequence,
+      costAUD:u.sale.costCents/100,dispatchWarehouse:warehouse(u.sale.wh)}:device(u);
+    data={source:report(salesQuery?'revenue':'batches'),dateBasis:salesQuery?'sale date':'receiving date',...page(rows,render),
+      summary:{total:rows.length,byStage:group(rows,u=>u.stage),byBrand:group(rows,u=>u.brand),byModel:group(rows,u=>u.model),byWarehouse:group(rows,u=>salesQuery?warehouse(u.sale.wh):['sold','scrap'].includes(u.stage)?u.stage:warehouse(u.wh)),
         knownCostAUD:sum(costs)/100,missingCost:costs.filter(v=>v===null).length,
-        ...(q.entity==='sales'?{bySaleChannel:group(rows,recordedSaleChannel),revenueAUD:sum(rows.map(u=>u.sale.priceCents))/100,soldCostAUD:sum(rows.map(u=>u.sale.costCents))/100,saleLessPurchaseAUD:sum(rows.map(u=>u.sale.priceCents-u.sale.costCents))/100}: {})}};
+        ...(salesQuery?{basis:'Historical dispatch transactions in AUD. A resale counts separately. Recorded sale prices and costs exclude refund and settlement adjustments.',
+          bySaleChannel:group(rows,recordedSaleChannel),revenueAUD:sum(rows.map(u=>u.sale.priceCents))/100,soldCostAUD:sum(costs)/100,saleLessPurchaseAUD:sum(rows.map(u=>u.sale.priceCents-u.sale.costCents))/100}: {})}};
   }else if(q.entity==='batches'){
     const reports=new Map(batchReport(s.receipts,s.units).map(r=>[r.id,r]));
     const hasUnitOnlyFilter=['asset','brand','model','config','employee','stage'].some(k=>q[k])||q.inventory!=='all'||q.claim!=='all'||q.saleChannel!=='all';

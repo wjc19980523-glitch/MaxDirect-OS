@@ -14,7 +14,7 @@
           <q-item-label header>{{t('切换身份','Switch identity')}}</q-item-label>
           <q-item v-for="k in identities" :key="k" clickable v-close-popup :active="actor===k" :data-person="k" @click="changeActor(k)"><q-item-section avatar><q-icon :name="k==='manager'?'manage_accounts':'person'"/></q-item-section><q-item-section>{{person(k)}}</q-item-section></q-item>
           <template v-if="boss"><q-separator/><q-item v-close-popup clickable data-act="staff-accounts" @click="go('accounts')"><q-item-section avatar><q-icon name="admin_panel_settings"/></q-item-section><q-item-section>{{t('员工账号管理','Employee account management')}}</q-item-section></q-item>
-          <q-item v-if="!clean" v-close-popup clickable data-act="space" @click="switchSpace"><q-item-section avatar><q-icon name="swap_horiz"/></q-item-section><q-item-section>{{which==='demo'?t('切换到业务工作区','Open business workspace'):t('试用示例','Open demo')}}</q-item-section></q-item></template>
+          <q-item v-if="!clean&&!returnDemo" v-close-popup clickable data-act="space" @click="switchSpace"><q-item-section avatar><q-icon name="swap_horiz"/></q-item-section><q-item-section>{{which==='demo'?t('切换到业务工作区','Open business workspace'):t('试用示例','Open demo')}}</q-item-section></q-item></template>
         </q-list>
       </q-btn-dropdown>
     </q-toolbar>
@@ -28,12 +28,16 @@
     </q-list></q-scroll-area>
   </q-drawer>
   <q-page-container>
+    <q-banner v-if="returnDemo" dense inline-actions class="bg-blue-grey-1 text-blue-grey-9" data-return-demo-workspace>
+      {{t('模拟退货工作区','Sample return workspace')}}
+      <template #action><q-btn flat dense no-caps :href="businessReturnsHref" :label="t('返回业务工作区','Back to business workspace')"/></template>
+    </q-banner>
     <q-banner v-if="connected&&!persistent" role="alert" class="bg-orange-1 text-orange-10 q-ma-md" data-non-persistent>{{t('当前浏览器未启用本地持久存储，业务记录仅暂存在内存中，刷新或关闭页面后会丢失。请改用普通浏览窗口并允许站点数据存储。','Local persistent storage is unavailable in this browser. Records are kept in memory only and will be lost on reload. Use a normal window with site storage enabled.')}}</q-banner>
     <q-banner v-if="error&&!modal&&!activeDevice" role="alert" class="bg-red-1 text-negative q-ma-md">{{error}}</q-banner>
     <template v-if="page==='home'">{{ FACTORY_HOME }}</template>
     <q-page v-else class="fos-page">
       <div v-if="tabs.length" class="q-pa-md q-pb-none">
-        <q-tabs :model-value="page==='work'?station:page" class="text-grey-8 bg-white rounded-borders shadow-1" :outside-arrows="workStyleTabs" active-color="primary" indicator-color="primary" align="left" no-caps>
+        <q-tabs :model-value="page==='work'?station:page" class="text-grey-8 bg-white rounded-borders shadow-1" :outside-arrows="workStyleTabs" :mobile-arrows="main==='commerce'" active-color="primary" indicator-color="primary" align="left" no-caps>
           <q-route-tab v-for="tab in tabs" :key="tab.key" :name="tab.key" :icon="tab.icon" :label="tab.label" :to="tab.to" :data-page="tab.key" :data-stage="tab.key" :class="{'fos-work-tab':workStyleTabs}" :aria-label="tab.ariaLabel">
             <q-badge v-if="tab.pending" floating rounded class="fos-work-badge" :data-work-pending="tab.work?tab.key:undefined" :data-desk-pending="main==='desk'?tab.key:undefined" :data-count="tab.pending" aria-hidden="true">{{tab.pending>99?'99+':tab.pending}}</q-badge>
             <q-tooltip v-if="tab.pending">{{tab.ariaLabel}}</q-tooltip>
@@ -42,8 +46,10 @@
       </div>
       <div class="q-pa-md">
       {{ API_SETTINGS }}
+      {{ SETTINGS_RETURN_POLICY }}
       {{ TEST_DATA }}
       {{ ASSISTANT }}
+      {{ COMMERCE }}
       <template v-if="page==='accounts'&&boss">
         <div class="row items-center q-gutter-sm q-mb-md"><q-icon name="manage_accounts" size="32px" color="primary"/><h1 class="text-h5 q-my-none">{{t('员工账号','Employee accounts')}}</h1><q-space/>
           <q-btn outline no-caps color="primary" icon="schedule" data-act="work-calendar" :label="t('工作时间设置','Work schedule')" @click="openWorkCalendar"/>

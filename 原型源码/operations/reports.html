@@ -73,8 +73,8 @@
   <div class="bi-metrics q-mb-md" data-report="revenue" aria-live="polite">
     <q-card v-for="metric in revenueMetrics" :key="metric[0]" flat bordered class="bi-metric"><q-card-section class="bi-metric-value refurb-money"><span class="text-caption text-grey-8">{{metric[0]}}</span><b>{{metric[1]}}</b></q-card-section></q-card>
   </div>
-  <q-table flat bordered row-key="n" :rows="revenue.rows" :columns="salesColumns" :rows-per-page-options="[10,25,50]" :no-data-label="t('所选期间和批次暂无销售出库记录','No sales for this period and batch')" class="fos-warehouses-table">
-    <template #top><div><div class="text-subtitle1 text-weight-medium">{{t('逐台销售明细','Sales by device')}}</div><div class="text-caption text-grey-7">{{t('按出库时间、出售渠道和批次统计。新批次使用分摊收购成本，历史未登记渠道的记录保留为“未记录”。','Filtered by dispatch date, channel and batch. New receipts use allocated costs; historical sales without a channel remain “Not recorded”.')}}</div></div></template>
-    <template #body-cell-asset="p"><q-td :props="p"><q-btn flat dense no-caps color="primary" :label="p.value" @click="trace(p.row.n)"/></q-td></template>
+  <q-table flat bordered row-key="saleRowKey" :rows="revenue.rows" :columns="salesColumns" :rows-per-page-options="[10,25,50]" :no-data-label="t('所选期间和批次暂无销售出库记录','No sales for this period and batch')" class="fos-warehouses-table">
+    <template #top><div><div class="text-subtitle1 text-weight-medium">{{t('历史成交明细','Sales history')}}</div><div class="text-caption text-grey-7">{{t('按每次出库记录成交价和当时登记的收购成本。退回设备再次售出时另记一笔，每笔毛差为成交价减去该笔收购成本。实际退款和结算请核对渠道记录。','Each dispatch records its sale price and purchase cost. A resale creates a separate transaction. Each margin equals that sale price less its recorded cost. Check channel records for refunds and settlements.')}}</div></div></template>
+    <template #body-cell-asset="p"><q-td :props="p"><q-btn flat dense no-caps color="primary" :label="p.value" @click="trace(p.row.n)"/><div v-if="p.row.saleSequence>1" class="text-caption text-grey-7">{{t('第'+p.row.saleSequence+'次成交','Sale #'+p.row.saleSequence)}}</div></q-td></template>
   </q-table>
 </template>

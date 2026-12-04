@@ -65,6 +65,35 @@ test('ready and sold stop at the same first ready event; selling never fills a m
   assert.equal(rows[2].waitMs,null);assert.equal(rows[2].countedMs,null);
 });
 
+test('a physical return restarts inspection without counting time on the shelf or with the buyer',()=>{
+  const sold=time=>({kind:'sale',at:at(time),from:'ready',to:'sold',by:'manager'});
+  const returned=time=>({kind:'returnReceive',at:at(time),from:'sold',to:'inspect',by:'manager'});
+  const first=[receive('08:00'),claim('08:10'),done('08:30','inspect','ready'),sold('09:00')];
+  const receivedBack=[...first,returned('13:00')];
+  const row=(stage,history,now)=>deviceTimeReport(state([unit(1,stage,history)]),Date.parse(at(now)))[0];
+  const waiting=row('inspect',receivedBack,'13:15');
+  assert.deepEqual([waiting.receivedAt,waiting.finishedAt,waiting.soldAt,waiting.elapsedMs/min,waiting.waitMs/min,waiting.countedMs/min],
+    [at('08:00'),null,null,45,25,20]);
+  assert.deepEqual(waiting.stages[0].rounds.map(r=>[r.status,r.enteredAt,r.rework]),
+    [['complete',at('08:00'),false],['waiting',at('13:00'),false]]);
+  const secondSale=[...receivedBack,claim('13:05'),done('13:20','inspect','ready'),sold('13:40')];
+  const resold=row('sold',secondSale,'14:00');
+  assert.deepEqual([resold.finishedAt,resold.soldAt,resold.elapsedMs/min,resold.waitMs/min,resold.countedMs/min],
+    [at('13:20'),at('13:40'),50,15,35]);
+  const thirdCycle=row('inspect',[...secondSale,returned('13:45')],'14:00');
+  assert.deepEqual([thirdCycle.soldAt,thirdCycle.elapsedMs/min,thirdCycle.waitMs/min,thirdCycle.stages[0].visits],
+    [null,65,30,3]);
+});
+
+test('a legacy sale without a recorded finish does not block known waiting time on its return',()=>{
+  const s=state([unit(1,'inspect',[receive('08:00'),{kind:'sale',at:at('09:00')},
+    {kind:'returnReceive',at:at('13:00'),to:'inspect'}])]);
+  const [row]=deviceTimeReport(s,asOf);
+  assert.equal(row.elapsedMs,null);
+  const last=row.stages[0].rounds.at(-1);
+  assert.deepEqual([last.status,last.enteredAt,last.waitMs],['waiting',at('13:00'),60*min]);
+});
+
 test('incomplete and legacy records preserve known parts; a date-only receipt does not invent a midnight timestamp',()=>{
   const broken=[receive('08:00'),claim('08:10'),done('08:25','inspect','repair'),done('09:05','repair','inspect')];
   const legacy=unit(2,'ready',[{kind:'receive',at:'2026-11-30',to:'inspect'}, {kind:'legacy',at:at('11:00'),from:'inspect',to:'ready'}]);

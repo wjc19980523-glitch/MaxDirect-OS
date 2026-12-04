@@ -35,7 +35,7 @@ def main():
     files = {"MaxDirect-OS.html": (ROOT / "采购入库 · 收货工作站.html").read_bytes()}
     for module in server_modules():
         files["server/" + module.relative_to(SOURCE).as_posix()] = module.read_text(encoding="utf-8").encode()
-    for name in ["Getting-started.txt", "Start-MaxDirect.cmd"]:
+    for name in ["Getting-started.txt", "Start-MaxDirect.cmd", "shopify.env.example"]:
         content = (SOURCE / "trial" / name).read_text(encoding="utf-8")
         files[name] = (content.replace("\n", "\r\n") if name.endswith(".cmd") else content).encode()
     with zipfile.ZipFile(FIXTURES) as fixtures:

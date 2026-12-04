@@ -5,7 +5,7 @@
   "scripts": {
     "start": "node manifest-server.mjs",
     "build": "node build.cjs",
-    "test": "node --test \"operations/*.test.mjs\""
+    "test": "node --test \"operations/*.test.mjs\" shopify-service.test.mjs"
   },
   "engines": {
     "node": ">=22"

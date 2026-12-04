@@ -8,7 +8,7 @@
   <q-card flat bordered class="bi-panel">
     <q-card-section class="device-time-intro">
       <div><h2>{{t('单机用时对比','Time by device')}}</h2>
-        <p class="bi-sub">{{deviceTimes.sort==='counted'?t('计入工时按员工工作日历、串行任务分摊和计时修正计算。','Counted work follows staff calendars, task allocation and timing corrections.'):deviceTimes.sort==='wait'?t('未领取等待累计各工序从进入或退回队列到被领取的自然时间，包含等待老板处理的环节。','Unclaimed wait measures clock time in each queue, including time after release and waits for owner review.'):t('整备历时从收货起算，到首次待售或报废为止。在办设备计至统计时点。','Turnaround runs from receipt until first ready for sale or scrapped. Active devices run to the time shown.')}}</p></div>
+        <p class="bi-sub">{{deviceTimes.sort==='counted'?t('计入工时按员工工作日历、串行任务分摊和计时修正计算。','Counted work follows staff calendars, task allocation and timing corrections.'):deviceTimes.sort==='wait'?t('未领取等待累计各工序从进入或退回队列到被领取的自然时间，包含等待老板处理的环节。','Unclaimed wait measures clock time in each queue, including time after release and waits for owner review.'):t('整备历时按每轮收货至待售或报废的时长累计。当前轮计至统计时点。','Turnaround adds the time from each receipt until the device is ready for sale or scrapped. An active cycle runs to the time shown.')}}</p></div>
       <div class="device-time-asof"><span>{{t('统计截至','As of')}} {{taskTime(deviceTimes.asOf)}} · {{s.zone}}</span><span v-if="which==='demo'"> · {{t('示例数据','Demo data')}}</span></div>
     </q-card-section>
     <template v-if="deviceTimes.rows.length">

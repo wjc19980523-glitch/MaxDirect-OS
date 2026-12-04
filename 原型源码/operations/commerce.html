@@ -1,0 +1,209 @@
+<section v-if="main==='commerce'&&boss" class="commerce-page" data-commerce>
+  <div class="commerce-heading">
+    <h1 class="text-h5 q-my-none">{{page==='commerce'?t('电商平台','E-commerce'):label(pageNames[page])}}</h1>
+    <q-btn v-if="page==='commerce'" no-caps unelevated color="primary" icon="play_arrow" data-commerce-start :label="t('开始演练','Start rehearsal')" @click="go('commerceRehearsal')"/>
+  </div>
+  <div v-if="['commerce','commerceProducts','commerceOrders'].includes(page)" class="commerce-sources q-mb-md">
+    <span>{{t('数据来源','Data source')}}</span>
+    <q-btn-toggle v-model="commerce.mode" no-caps unelevated toggle-color="primary" color="white" text-color="grey-8" data-commerce-sources
+      :options="[{label:t('本地演练','Local rehearsal'),value:'demo'},{label:t('Shopify 店铺','Shopify store'),value:'live'}]"/>
+  </div>
+  <template v-if="page==='commerce'">
+    <section v-if="commerce.mode==='demo'" class="commerce-overview-section">
+      <h2>{{t('本地演练进度','Rehearsal activity')}}</h2>
+      <div class="text-caption text-grey-8 q-mb-sm">{{t('统计当前标签页的待售设备副本及一台虚构样机。','Counts cover ready-stock copies and one sample device in this tab.')}}</div>
+      <div class="commerce-metrics">
+        <button v-for="metric in commerceQueueCards" :key="metric.key" class="commerce-metric" :data-commerce-queue="metric.key" @click="openCommerceQueue(metric.page,metric.key)">
+          <span class="commerce-metric-label"><q-icon :name="metric.icon" size="19px"/> {{metric.label}}</span>
+          <strong>{{commerceOps.totals[metric.key]}}</strong>
+          <q-icon class="commerce-metric-arrow" name="arrow_forward" size="18px"/>
+        </button>
+      </div>
+    </section>
+    <section v-else class="commerce-overview-section" data-shopify-overview>
+      <div class="commerce-heading"><h2>{{t('店铺订单进度','Store order activity')}}</h2>
+        <q-btn v-if="commerce.status?.connected" outline no-caps color="primary" icon="refresh" :loading="commerce.pending==='orders'" :disable="!!commerce.pending||commerce.status.missingScopes.includes('read_orders')" :label="t('读取近期订单','Read recent orders')" @click="commerce.query('orders')"/>
+        <q-btn v-else outline no-caps color="primary" icon="hub" :label="t('验证 Shopify 连接','Verify Shopify connection')" @click="go('commerceChannels')"/>
+      </div>
+      <p class="text-body2 text-grey-8">{{commerce.orders?t('统计本次读取的近期订单','Recent orders in this snapshot')+' · '+commerce.orders.orders.length:commerce.status?.connected?t('读取最近 25 笔可访问订单，查看发货进度。','Read up to 25 recent orders to see shipment progress.'):t('验证店铺后，可在这里查看近期订单的发货进度。','Verify a store to see its recent order activity.')}}</p>
+      <q-banner v-if="commerce.liveError" dense role="alert" class="bg-red-1 text-negative">{{commerce.liveError}}</q-banner>
+      <div v-if="commerce.orders" class="commerce-metrics">
+        <button v-for="metric in commerce.storeQueues" :key="metric.value" class="commerce-metric" :data-store-queue="metric.value" :disabled="!metric.count" @click="openShopifyView('commerceOrders',metric.value)">
+          <span class="commerce-metric-label"><q-icon :name="metric.icon" size="19px"/> {{metric.label}}</span>
+          <strong>{{metric.count}}</strong><q-icon v-if="metric.count" class="commerce-metric-arrow" name="arrow_forward" size="18px"/>
+        </button>
+      </div>
+    </section>
+    <q-card flat bordered class="commerce-card q-mt-md">
+      <q-card-section class="commerce-heading q-mb-none"><h2>{{t('销售渠道','Sales channels')}}</h2><q-btn flat dense no-caps color="primary" icon-right="arrow_forward" data-commerce-manage-channels :label="t('管理渠道','Manage channels')" @click="go('commerceChannels')"/></q-card-section>
+      <q-list separator><q-item v-for="name in ['Shopify','Amazon AU','eBay AU']" :key="name">
+        <q-item-section><q-item-label>{{name}}</q-item-label>
+          <q-item-label caption>{{name==='Shopify'?t('自营网店','Brand store'):t('通过 Shopify Marketplace Connect 对接','Via Shopify Marketplace Connect')}}</q-item-label>
+        </q-item-section>
+        <q-item-section side><q-badge outline :color="name==='Shopify'&&commerce.status?.connected?'positive':'blue-grey-7'">{{name==='Shopify'?commerce.shopStatus:t('实店待核验','Marketplace unverified')}}</q-badge></q-item-section>
+      </q-item></q-list>
+    </q-card>
+  </template>
+
+  <template v-if="commerce.mode==='demo'">{{ COMMERCE_OPERATIONS }}</template>
+
+  <section v-if="page==='commerceReturns'" data-commerce-returns>{{ RETURN_RECEIVING }}</section>
+
+  <template v-if="page==='commerceRehearsal'">
+    <q-btn v-if="!returnDemo" flat no-caps color="primary" class="q-mb-sm" icon="assignment_return" :href="demoReturnsHref" data-return-practice :label="t('打开退货收货演示','Open the return receiving demo')"/>
+    <div class="commerce-intro">
+      <p>{{t('使用待售设备的副本或虚构样机，模拟关联商品、接单和发货。演练仅在当前标签页保存，业务库存和平台均不会被修改。','Practice linking a product, reserving a device and shipping an order using a ready-stock copy or a fictional sample. The rehearsal stays in this tab and leaves warehouse and platform records unchanged.')}}</p>
+      <q-btn flat dense no-caps icon="restart_alt" data-commerce-reset :disable="!commerce.count" :label="t('重置演练','Reset rehearsal')" @click="commerce.confirmReset=true"/>
+    </div>
+    <q-banner v-if="commerce.confirmReset" dense class="bg-orange-1 q-mb-md" role="alert">
+      {{t('清除本次演练中的商品关联、订单和测试运单？','Clear all rehearsal links, orders and test shipments?')}}
+      <template #action><q-btn flat no-caps :label="t('取消','Cancel')" @click="commerce.confirmReset=false"/><q-btn flat no-caps color="negative" :label="t('确认重置','Confirm reset')" data-commerce-confirm-reset @click="commerce.demoAction('reset')"/></template>
+    </q-banner>
+    <q-banner v-if="commerce.storageFailed" dense class="bg-orange-1 q-mb-md">{{t('当前浏览器仅支持临时演练，刷新页面会清除本次记录。','This browser will clear the rehearsal on page refresh.')}}</q-banner>
+    <div class="commerce-grid">
+      <q-card flat bordered class="commerce-card">
+        <q-card-section class="commerce-stack">
+          <h2>{{t('设备与商品编码','Device and seller SKU')}}</h2>
+          <q-select dense outlined emit-value map-options v-model="commerce.currentKey" :options="commerce.options" :label="t('演练设备','Practice device')" data-commerce-device/>
+          <div class="text-caption text-grey-8">{{commerce.computer?.sample?t('虚构样机可随时用来试走流程。','This fictional sample is always available for practice.'):commerce.available?t('设备档案来自当前待售仓。','The device details come from your current ready stock.'):t('历史演练副本，原设备已离开待售仓。','Rehearsal copy. The original device has left ready stock.')}}</div>
+          <q-input dense outlined maxlength="128" v-model="commerce.sku" :disable="!!commerce.item?.order||!commerce.available" label="SKU" data-commerce-sku @keyup.enter="commerce.available&&!commerce.item?.order&&commerce.demoAction('bind')"/>
+          <q-btn outline no-caps color="primary" class="self-start" data-commerce-bind :disable="!commerce.sku.trim()||commerce.linked||!!commerce.item?.order||!commerce.available" :label="commerce.linked?t('已关联 SKU','SKU linked'):t('关联演示 SKU','Link demo SKU')" @click="commerce.demoAction('bind')"/>
+        </q-card-section>
+      </q-card>
+      <q-card flat bordered class="commerce-card">
+        <q-card-section class="commerce-stack">
+          <h2>{{t('渠道可售库存','Available channel stock')}}</h2>
+          <div class="text-caption text-grey-8">{{t('三个渠道共用同一台设备。任一渠道接单后，其余渠道的演示库存也会扣减。','The three channels share one device. A demo order on any channel reduces availability on all three.')}}</div>
+          <div class="commerce-stock">
+            <div v-for="name in commerce.channels" :key="name">
+              <span>{{name}}</span>
+              <b :data-commerce-quantity="name">{{commerce.item?commerce.quantity:'—'}}</b>
+            </div>
+          </div>
+          <div class="row items-center q-gutter-sm">
+            <q-select outlined dense class="col" v-model="commerce.channel" :options="commerce.channels" :label="t('模拟订单渠道','Demo order channel')" data-commerce-channel :disable="!!commerce.item?.order"/>
+            <q-btn unelevated no-caps color="primary" :disable="!commerce.linked||!commerce.quantity" data-commerce-reserve :label="t('模拟下单','Place demo order')" @click="commerce.demoAction('reserve')"/>
+          </div>
+        </q-card-section>
+      </q-card>
+    </div>
+    <q-card flat bordered class="commerce-card q-mt-md">
+      <q-card-section class="commerce-stack" aria-live="polite">
+        <div class="row items-center q-gutter-sm">
+          <h2>{{t('仓库发货','Warehouse dispatch')}}</h2>
+          <q-badge v-if="commerce.item?.order" :color="commerce.item.order.tracking?'positive':'orange-9'">{{commerce.item.order.tracking?t('已模拟回传','Simulated confirmation sent'):t('已预留 · 待发货','Reserved · awaiting dispatch')}}</q-badge>
+        </div>
+        <p v-if="!commerce.item?.order" class="text-grey-8">{{t('模拟订单生成后，在这里填写测试运单号。','Place a demo order to enter a test tracking number here.')}}</p>
+        <template v-else>
+          <div data-commerce-order>{{commerce.item.order.ref}} · {{commerce.item.order.channel}} · {{commerce.item.asset}} · {{commerce.item.sku}}</div>
+          <div v-if="!commerce.item.order.tracking" class="commerce-shipping">
+            <q-input dense outlined maxlength="128" v-model="commerce.tracking" data-commerce-tracking :label="t('测试运单号','Test tracking number')" placeholder="TEST-AU-001" @keyup.enter="commerce.tracking.trim()&&commerce.demoAction('ship')"/>
+            <q-btn unelevated no-caps color="primary" data-commerce-ship :disable="!commerce.tracking.trim()" :label="t('模拟发货并回传','Simulate shipment and confirmation')" @click="commerce.demoAction('ship')"/>
+          </div>
+          <div v-else data-commerce-confirmation>{{t('测试运单','Test tracking')}} <b>{{commerce.item.order.tracking}}</b> · {{t('已在演练中回传至','Simulated confirmation sent to')}} {{commerce.item.order.channel}}</div>
+        </template>
+      </q-card-section>
+    </q-card>
+    <q-banner v-if="commerce.demoError" dense role="alert" class="bg-red-1 text-negative q-mt-md">{{commerce.demoError}}</q-banner>
+  </template>
+
+  <template v-if="page==='commerceChannels'||(commerce.mode==='live'&&(page==='commerceProducts'||page==='commerceOrders'))">
+    <q-card v-if="page==='commerceChannels'||!commerce.status?.connected" flat bordered class="commerce-card">
+      <q-card-section class="commerce-stack">
+        <h2>{{t('Shopify 店铺连接','Shopify store connection')}}</h2>
+        <div v-if="!commerce.enabled" class="text-grey-8">{{t('真实店铺查询需要本机服务。请使用启动脚本打开本机工作台。','Start the local workbench using its launcher to query a live store.')}}</div>
+        <q-btn v-else outline no-caps color="primary" class="self-start" data-shopify-status :loading="commerce.pending==='status'" :disable="!!commerce.pending" :label="t('验证店铺连接','Verify store connection')" @click="commerce.query('status')"/>
+        <div v-if="commerce.status" data-shopify-status-result role="status">
+          <template v-if="commerce.status.connected">
+            <q-badge color="positive">{{commerce.shopStatus}}</q-badge>
+            <strong class="q-ml-sm">{{commerce.status.shop?.name}}</strong> {{commerce.status.shop?.domain}}
+            <div class="text-caption">{{commerce.status.testFulfillmentEnabled?t('开发店 · 可核验测试单发货','Development store · test shipment verification enabled'):t('当前连接权限 · 只读查询','Current connection · read-only queries')}}</div>
+            <div v-if="commerce.status.missingScopes?.length" class="text-orange-10 q-mt-xs">{{t('待授予权限','Permissions needed')}} · {{commerce.status.missingScopes.join(', ')}}</div>
+          </template>
+          <template v-else-if="!commerce.status.configured">
+            <b>{{t('尚未配置店铺。','Store setup required.')}}</b>
+            {{t('请按试用包内 Getting-started.txt 的 Shopify 步骤，在本机配置店铺域名和应用凭据，重启服务后再验证。','Follow the Shopify steps in Getting-started.txt in the trial package to configure the store domain and app credentials on this computer, then restart and verify again.')}}
+          </template>
+          <span v-else>{{t('尚未建立连接，请检查本机配置后重试。','Check the local configuration and verify again.')}}</span>
+        </div>
+        <div v-if="page==='commerceChannels'&&commerce.status?.connected" class="row q-gutter-sm">
+          <q-btn outline no-caps color="primary" :label="t('查看店铺商品','View store products')" @click="openShopifyView('commerceProducts')"/>
+          <q-btn outline no-caps color="primary" :label="t('查看店铺订单','View store orders')" @click="openShopifyView('commerceOrders')"/>
+        </div>
+      </q-card-section>
+    </q-card>
+    <q-card v-if="page==='commerceChannels'" flat bordered class="commerce-card q-mt-md">
+      <q-card-section class="commerce-stack"><h2>Amazon AU · eBay AU</h2>
+        <p>{{t('两家市场通过 Shopify Marketplace Connect 授权。可在流程演练中试走两家渠道，真实账户的连接状态需到 Shopify 后台核验。','Authorise both marketplaces in Shopify Marketplace Connect. Rehearse either channel here and verify marketplace account connections in Shopify admin.')}}</p>
+        <a href="https://help.shopify.com/en/manual/online-sales-channels/marketplaces/marketplace-connect/setup" target="_blank" rel="noopener noreferrer">{{t('查看官方接入步骤','Open official connection instructions')}}</a>
+      </q-card-section>
+    </q-card>
+    <div v-if="commerce.status?.connected" class="q-mt-md">
+      <template v-if="page==='commerceProducts'">{{ COMMERCE_CATALOG }}</template>
+      <q-card v-if="page==='commerceProducts'" flat bordered class="commerce-card q-mt-md">
+        <q-card-section class="commerce-stack">
+          <h2>{{t('核对商品 SKU','Check a product SKU')}}</h2>
+          <q-select v-if="commerce.realOptions.length" dense outlined clearable emit-value map-options :model-value="commerce.realChoice" :options="commerce.realOptions" :disable="!!commerce.pending" :label="t('参考待售设备（可选）','Ready-stock reference (optional)')" @update:model-value="commerce.chooseReal"/>
+          <q-input dense outlined maxlength="128" v-model="commerce.realSku" :disable="!!commerce.pending" data-shopify-sku :label="t('Shopify 店铺中的 SKU','SKU in Shopify')" @keyup.enter="commerce.query('match')"/>
+          <q-btn outline no-caps color="primary" class="self-start" data-shopify-match :loading="commerce.pending==='match'" :disable="!commerce.realSku.trim()||!!commerce.pending||commerce.status.missingScopes.includes('read_products')" :label="t('查找 SKU','Find SKU')" @click="commerce.query('match')"/>
+          <div v-if="commerce.match" role="status" data-shopify-match-result>
+            <strong>{{commerce.match.status==='matched'?t('找到唯一匹配','Unique match'):commerce.match.status==='ambiguous'?t('多个商品规格使用此 SKU','Multiple variants use this SKU'):t('店铺中未找到此 SKU','SKU not found in store')}}</strong>
+            <div v-for="variant in commerce.match.variants" :key="variant.id" class="text-body2">{{variant.productTitle}} · {{variant.title}} · {{t('店铺库存','Store stock')}} {{variant.inventoryQuantity??'—'}}</div>
+          </div>
+        </q-card-section>
+      </q-card>
+      <q-card v-if="page==='commerceOrders'" flat bordered class="commerce-card">
+        <q-card-section class="commerce-stack">
+          <h2>{{t('近期店铺订单','Recent store orders')}}</h2>
+          <p class="text-caption text-grey-8">{{t('读取应用权限范围内最近创建的 25 笔订单，查看金额与履约状态。','Read up to 25 recent orders available to this app, including their totals and fulfillment status.')}}</p>
+          <q-btn outline no-caps color="primary" class="self-start" data-shopify-orders :loading="commerce.pending==='orders'" :disable="!!commerce.pending||commerce.status.missingScopes.includes('read_orders')" :label="t('读取订单','Read orders')" @click="commerce.query('orders')"/>
+          <div v-if="commerce.orders" aria-live="polite" data-shopify-orders-result>
+            <div v-if="commerce.orders.orders.length" class="commerce-filters">
+              <q-input outlined dense clearable v-model="commerce.storeFilters.search" data-store-order-search :label="t('店内或原平台订单号','Store or marketplace order number')"><template #prepend><q-icon name="search"/></template></q-input>
+              <q-select outlined dense emit-value map-options v-model="commerce.storeFilters.channel" data-store-order-channel :options="[{label:t('全部渠道','All channels'),value:''},...commerce.orderFilters.channels]" :label="t('来源渠道','Sales channel')"/>
+              <q-select outlined dense emit-value map-options v-model="commerce.storeFilters.fulfillment" data-store-order-state :options="[{label:t('全部状态','All statuses'),value:''},...commerce.orderFilters.fulfillments]" :label="t('履约状态','Fulfillment status')"/>
+            </div>
+            <p v-if="!commerce.filteredOrders.length">{{commerce.orders.orders.length?t('没有符合筛选条件的订单。','No orders match these filters.'):t('当前可读范围内没有订单。','No orders are available to this app.')}}</p>
+            <div v-for="order in commerce.filteredOrders" :key="order.id" class="commerce-order">
+              <div><strong>{{order.name}}</strong> <q-badge v-if="order.test" color="blue-grey-7">{{t('测试单','Test order')}}</q-badge><small>{{commerce.storeChannel(order)}}<template v-if="order.sourceIdentifier"> · {{order.sourceIdentifier}}</template></small><small>{{time(order.createdAt)}}</small></div>
+              <div><b>{{order.total}} {{order.currency}}</b><small>{{t('履约','Fulfillment')}} · {{commerce.storeFulfillment(order)}}</small><small>{{t('付款','Payment')}} · {{order.financialStatus||'—'}}</small>
+                <q-btn v-if="commerce.canShip(order)" flat dense no-caps color="primary" :disable="!!commerce.pending||commerce.shippingOrder?.id===order.id" :data-shopify-select-order="order.id" :label="t('准备测试发货','Prepare test shipment')" @click="commerce.selectShipment(order)"/>
+                <q-btn v-else-if="commerce.canReadShipment(order)" flat dense no-caps color="primary" :disable="!!commerce.pending" :data-shopify-read-order="order.id" :label="t('回读测试运单','Read test tracking')" @click="commerce.selectShipment(order,true)"/>
+              </div>
+            </div>
+            <small v-if="commerce.orders.hasMore">{{t('已显示最近 25 笔。','Showing the 25 most recent orders.')}}</small>
+          </div>
+        </q-card-section>
+      </q-card>
+    </div>
+    <q-card v-if="page==='commerceOrders'&&commerce.shippingOrder" flat bordered class="commerce-card q-mt-md" data-shopify-shipment>
+      <q-card-section class="commerce-stack">
+        <h2>{{t('开发店测试发货','Development store test shipment')}} · {{commerce.shippingOrder.name}}</h2>
+        <p v-if="!commerce.submitted">{{t('填写测试运单，核对 Shopify 返回的发货地点和数量后，再提交发货。','Enter a test tracking number, then review the fulfillment location and quantity returned by Shopify before submitting.') }}</p>
+        <div v-if="!commerce.submitted" class="commerce-shipping">
+          <q-input dense outlined maxlength="128" v-model="commerce.testTracking" :disable="!!commerce.pending||commerce.submitted" :label="t('测试运单号','Test tracking number')" data-shopify-tracking/>
+          <q-btn v-if="!commerce.submitted" outline no-caps color="primary" :disable="!commerce.testTracking.trim()||!!commerce.pending" :loading="commerce.pending==='preview'" data-shopify-preview :label="t('核对发货信息','Preview shipment')" @click="commerce.testShipment('preview')"/>
+        </div>
+        <q-banner v-if="commerce.preview" rounded class="bg-orange-1" data-shopify-shipment-preview>
+          <div><b>{{t('确认向 Shopify 提交真实测试履约？','Submit this test fulfillment to Shopify?')}}</b></div>
+          <div>{{commerce.status.shop?.domain}} · {{commerce.preview.orderName}} · {{commerce.preview.locationName}}</div>
+          <div>{{t('商品数','Items')}} {{commerce.preview.quantity}} · {{t('运单','Tracking')}} {{commerce.preview.trackingNumber}}</div>
+          <template #action><q-btn flat no-caps :label="t('取消','Cancel')" @click="commerce.selectShipment(null)"/>
+            <q-btn unelevated no-caps color="primary" data-shopify-confirm :disable="!!commerce.pending" :label="t('确认向 Shopify 提交测试发货','Confirm test shipment in Shopify')" @click="commerce.testShipment('confirm')"/>
+          </template>
+        </q-banner>
+        <div v-if="commerce.submitted" aria-live="polite">
+          <span v-if="commerce.pending==='confirm'">{{t('正在向 Shopify 提交测试发货…','Submitting the test shipment to Shopify…')}}</span>
+          <span v-else-if="commerce.pending==='read'">{{t('正在从 Shopify 回读履约记录…','Reading the fulfillment back from Shopify…')}}</span>
+          <q-btn v-else outline no-caps color="primary" data-shopify-reread :label="t('重新读取履约状态','Read fulfillment status again')" @click="commerce.testShipment('read')"/>
+          <div v-if="commerce.receipt" class="q-mt-sm" data-shopify-shipment-receipt>
+            <b>{{t('Shopify 履约状态','Shopify fulfillment status')}} · {{commerce.receipt.fulfillmentStatus}}</b>
+            <div v-for="shipment in commerce.receipt.fulfillments" :key="shipment.id">{{shipment.status}} · {{shipment.trackingNumbers.join(', ')}}</div>
+            <div v-if="commerce.testTracking&&!commerce.needsRead" class="q-mt-xs">{{commerce.trackingFound?t('已从店铺回读并核对本次测试运单。','The store returned the submitted test tracking number.'):t('本次回读尚未找到填写的测试运单号。','The store has not returned the submitted tracking number.')}}</div>
+          </div>
+        </div>
+      </q-card-section>
+    </q-card>
+    <q-banner v-if="commerce.liveError" dense class="bg-red-1 text-negative q-mt-md" role="alert">{{commerce.liveError}}</q-banner>
+  </template>
+</section>

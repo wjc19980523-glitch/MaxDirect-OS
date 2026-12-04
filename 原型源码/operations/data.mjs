@@ -2,6 +2,7 @@ import {emptyState,receipt,line,id,siteDay,saveReceipt,formFor,claim,complete,ph
 import {sourceFingerprint} from './manifest-fingerprint.mjs';
 import {retainBatchTiming} from './task-hours.mjs';
 import {emptyWorkCalendar} from './work-calendar.mjs';
+import {createReturnDemo} from './return-demo.mjs';
 export function exampleState(now=new Date().toISOString()){
   const s=emptyState();
   s.warehouses=[['qa','质量检测区','QA bay'],['bench','维修与精修区','Technical workshop'],['finish','清洁翻新区','Finishing bay'],['stock','待售仓','Ready stock']].map(([id,name,en],i)=>({id,name,en,code:'WH-00'+(i+1),location:['A1','B1','C1','D1'][i]}));
@@ -100,7 +101,10 @@ export async function connect(full,{clean=false}={}){
   const name=clean?'au-refurb-operations-clean-v1':'au-refurb-operations-v2';
   try{const q=indexedDB.open(name,1);q.onupgradeneeded=()=>q.result.createObjectStore('states');db=await req(q);persistent=true;}catch{}
   let legacy;
-  function seed(key){return clean?cleanState():key==='demo'?exampleState():legacy||emptyState();}
+  function seed(key){
+    if(key==='returns-demo')return createReturnDemo();
+    return clean?cleanState():key==='demo'?exampleState():legacy||emptyState();
+  }
   const sourceKey=(key,id)=>'manifest:'+key+':'+id;
   async function source(key,id){const k=sourceKey(key,id);return db?req(db.transaction('states').objectStore('states').get(k)):memory[k];}
   async function write(key,apply,attachment,removeIds=[]){
@@ -155,6 +159,7 @@ export async function connect(full,{clean=false}={}){
         const sellers=new Set(removed.map(r=>r.seller));
         state.receipts=state.receipts.filter(r=>!selected.has(r.id));
         state.units=retainBatchTiming(state.units,selected);
+        if(state.returnReceipts)state.returnReceipts=state.returnReceipts.filter(row=>!selected.has(row.receiptId));
         for(const r of state.receipts)sellers.delete(r.seller);
         state.sellers=state.sellers.filter(seller=>!sellers.has(seller));
       }

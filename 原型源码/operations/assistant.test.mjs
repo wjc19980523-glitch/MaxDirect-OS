@@ -8,7 +8,7 @@ import {createManifestServer} from '../manifest-server.mjs';
 import {taskRecords,taskRange} from './task-hours.mjs';
 import {saveWorkCalendar,calendarDraft} from './work-calendar.mjs';
 import {saveTaskCorrection} from './task-corrections.mjs';
-import {confirmSale,saleEntry} from './sales.mjs';
+import {confirmSale,revenueReport,saleEntry} from './sales.mjs';
 const now=Date.parse('2026-11-30T05:00:00Z');
 const result=value=>({status:'completed',steps:[{type:'model_output',content:[{type:'text',text:JSON.stringify(value)}]}]});
 const run=(s,q)=>queryBusiness(s,q,now);
@@ -90,6 +90,35 @@ test('assistant channel totals follow sale records, preserve unknown history and
   assert.equal(run(s,{entity:'devices',inventory:'inStock',saleChannel:'online'}).data.total,0);
   assert.equal(run(s,{entity:'devices',inventory:'inStock'}).data.total,6);
   assert.throws(()=>normalizeQuery({entity:'sales',saleChannel:'marketplace'}),/查询范围/);
+});
+
+test('assistant counts archived and current sale transactions like the report, independently of current stock and master price',()=>{
+  const s=exampleState(new Date(now).toISOString()),u=s.units[0];
+  u.saleHistory=[{at:'2026-10-20T03:00:00Z',day:'2026-10-20',channel:'online',by:'manager',wh:'old-dock',orderRef:'SO-ORIGINAL',priceCents:30000,costCents:12000}];
+  u.stage='inspect';u.wh='returns-bay';u.unitPrice='999.00';
+  const q={entity:'sales',search:'SO-ORIGINAL',warehouse:'old-dock',period:'lastMonth',saleChannel:'online'};
+  const old=run(validateSnapshot(s),q).data;
+  assert.equal(old.total,1);
+  assert.equal(old.rows[0].dispatchWarehouse,'old-dock');
+  assert.equal(old.rows[0].costAUD,120);
+  assert.equal(old.summary.revenueAUD,300);
+  assert.equal(run(s,{...q,warehouse:'returns-bay'}).data.total,0);
+  assert.equal(run(s,{entity:'devices',asset:old.rows[0].asset,inventory:'inStock'}).data.total,1);
+
+  u.stage='sold';u.wh='';
+  u.sale={at:'2026-11-28T04:00:00Z',day:'2026-11-28',channel:'offline',by:'manager',wh:'new-dock',priceCents:42000,costCents:14000};
+  const full=run(validateSnapshot(s),{entity:'sales',sort:'newest'}).data;
+  const report=revenueReport(s.units);
+  assert.deepEqual(full.rows.map(r=>r.saleRowKey),report.rows.map(r=>r.saleRowKey));
+  assert.equal(full.summary.total,2);
+  assert.equal(full.summary.revenueAUD,report.proceeds/100);
+  assert.equal(full.summary.soldCostAUD,report.cost/100);
+  assert.equal(full.summary.knownCostAUD,report.cost/100);
+  assert.equal(full.summary.saleLessPurchaseAUD,report.spread/100);
+  assert.deepEqual(full.summary.bySaleChannel,{offline:1,online:1});
+  const page=run(s,{entity:'sales',sort:'newest',limit:1,offset:1}).data;
+  assert.equal(page.rows[0].saleRowKey,old.rows[0].saleRowKey);
+  assert.equal(page.rows[0].sale.orderRef,'SO-ORIGINAL');
 });
 test('Gemini plans read-only queries then receives evidence and only valid source links are returned',async()=>{
   const input=form(),calls=[];

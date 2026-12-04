@@ -6,6 +6,7 @@ import {answerQuestion} from './assistant-service.mjs';
 import {createProviderRegistry,openaiDefaultModel,providerNames} from './ai-providers.mjs';
 import {generateWithProvider} from './ai-gateway.mjs';
 import {orderColumns} from './operations/attachment-orders.mjs';
+import {createShopifyService} from './shopify-service.mjs';
 
 const keys=['reference','brand','model','type','serial','declared','listed','unitPrice','lineTotal','currency'];
 const object=properties=>({type:'object',properties,required:Object.keys(properties),additionalProperties:false});
@@ -56,7 +57,7 @@ export function extractResult(response,mode='receipt') {
   const receipt=Object.fromEntries(['seller','batch','quantity','total','currency','lines'].map(k=>[k,data[k]]));
   return mode==='receipt'?receipt:{kind:'receipt',receipt};
 }
-export function createManifestServer({apiKey=process.env.GEMINI_API_KEY,model=process.env.GEMINI_MODEL||defaultModel,openaiKey=process.env.OPENAI_API_KEY,openaiModel=process.env.OPENAI_MODEL||openaiDefaultModel,send=fetch,timeoutMs=120000,configFile=null}={}) {
+export function createManifestServer({apiKey=process.env.GEMINI_API_KEY,model=process.env.GEMINI_MODEL||defaultModel,openaiKey=process.env.OPENAI_API_KEY,openaiModel=process.env.OPENAI_MODEL||openaiDefaultModel,send=fetch,timeoutMs=120000,configFile=null,shopify=null}={}) {
   apiKey=String(apiKey||'').trim();model=String(model||defaultModel).trim();
   const registry=createProviderRegistry({configFile,apiKey,model,openaiKey,openaiModel});
   const generateJSON=(config,body,signal)=>generateWithProvider(config,body,signal,send);
@@ -90,6 +91,41 @@ export function createManifestServer({apiKey=process.env.GEMINI_API_KEY,model=pr
         res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
         return res.end(page.replace('id="au-refurb-os" data-file','id="au-refurb-os" data-file data-recognition="'+(config.apiKey?'ready':'unconfigured')+'" data-ai-provider="'+config.provider+'"'));
       }catch{return json(503,{error:'Build the workbench first'});}
+    }
+    const shopifyRoute = req.url.match(/^\/api\/shopify\/(status|match|orders|catalog|fulfill-preview|fulfill-confirm|fulfill-read)$/);
+    if (shopifyRoute) {
+      const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+      if (!local || req.headers.origin !== 'http://'+host || req.headers['x-shopify-request'] !== '1' || req.headers['x-actor'] !== 'manager') {
+        return json(403, {error:'请使用本机老板入口连接 Shopify|Use the local owner interface to access Shopify'});
+      }
+      if (req.method !== 'POST') return json(405, {error:'Method not allowed'});
+      if (req.headers['content-type']?.split(';')[0] !== 'application/json') return json(415, {error:'请发送 JSON 请求|Send a JSON request'});
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), Math.min(timeoutMs, 30000));
+      const cancel = () => { if (!res.writableEnded) controller.abort(); };
+      res.on('close', cancel);
+      try {
+        const bytes = await readBody(65536, '请求内容过大|Request payload too large');
+        if (!bytes) return;
+        let form;
+        try { form = JSON.parse(bytes.toString('utf8')); } catch { return json(400, {error:'请求格式无效|Invalid request format'}); }
+        if (!form || typeof form !== 'object' || Array.isArray(form)) return json(400, {error:'请求格式无效|Invalid request format'});
+        shopify ??= createShopifyService();
+        const action = shopifyRoute[1];
+        let result;
+        if (action === 'match') result = await shopify.match(form.skus, controller.signal);
+        else if (action === 'catalog' || action.startsWith('fulfill-')) result = await shopify[action](form, controller.signal);
+        else result = await shopify[action](controller.signal);
+        return json(200, result);
+      } catch (e) {
+        if (res.destroyed) return;
+        if (controller.signal.aborted && shopifyRoute[1] === 'fulfill-confirm') return json(504, {error:'发货确认超时，请先回读运单并核对 Shopify 后台|Shipment confirmation timed out. Read back the shipment and check the Shopify admin'});
+        if (controller.signal.aborted) return json(504, {error:'Shopify 连接超时，请重试|Shopify timed out. Retry shortly'});
+        return json(e.status || 502, {error:e.status ? e.message : 'Shopify 连接或返回内容异常，请检查网络后重试|Shopify connection or response failed. Check the network and retry'});
+      } finally {
+        clearTimeout(timer);
+        res.off('close', cancel);
+      }
     }
     const settingsRoute=req.url.match(/^\/api\/settings\/(gemini|openai)(\/test)?$/);
     if(settingsRoute||['/api/settings/ai','/api/settings/ai/provider'].includes(req.url)){

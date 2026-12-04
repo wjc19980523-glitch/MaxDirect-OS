@@ -13,7 +13,7 @@
         <template v-for="item in moduleItems" :key="item.key">
           <router-link
             v-if="item.routeName"
-            :to="{ name: item.routeName, params: item.params ?? {} }"
+            :to="item.to"
             class="fos-entry-link"
           >
             <q-card flat bordered class="fos-entry-card">

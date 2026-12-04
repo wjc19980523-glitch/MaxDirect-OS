@@ -38,12 +38,11 @@ function deviceRow(unit,receipt,records,calendar,now){
   const receive=history.find(h=>h?.kind==='receive');
   const asOf=value=>{const t=timestamp(value);return t!==null&&t<=now?t:null;};
   const received=asOf(receive?.at)??asOf(receipt?.at);
-  const sold=asOf(unit.sale?.at)??asOf(history.find(h=>h?.kind==='sale')?.at);
   // An impossible sequence cannot establish a duration. Keep other independently timed spans usable.
   const invalidTimes=new Set();
   let previous=received,beforeReceipt=false;
   for(const h of history){
-    if(!['receive','claim','release','complete','legacy','sale'].includes(h?.kind))continue;
+    if(!['receive','returnReceive','claim','release','complete','legacy','sale'].includes(h?.kind))continue;
     const t=timestamp(h.at);
     if(t===null)continue;
     if(t>now||previous!==null&&t<previous){invalidTimes.add(h);if(received!==null&&t<received)beforeReceipt=true;}
@@ -51,6 +50,7 @@ function deviceRow(unit,receipt,records,calendar,now){
   }
   const eventTime=h=>invalidTimes.has(h)?null:asOf(h.at);
   let visit=null,ended=false,finished=null,uncertainHistory=invalidTimes.size>0;
+  let cycleStart=received,previousCyclesMs=0,returned=false,lastSale=null;
   function group(stage){
     if(!groups.has(stage))groups.set(stage,newStage(stage));
     return groups.get(stage);
@@ -103,8 +103,20 @@ function deviceRow(unit,receipt,records,calendar,now){
   if(receive||received!==null)enter(receive?.to||'inspect',received,!invalidTimes.has(receive));
   else uncertainHistory=true;
   for(const [index,event] of history.entries()){
-    if(ended)break;
-    if(!['claim','release','complete','legacy'].includes(event?.kind))continue;
+    if(event?.kind==='returnReceive'){
+      // Only add time spent in the previous refurbishment cycle. A new receipt
+      // starts a fresh inspection even if the same device was sold several times.
+      const worked=duration(cycleStart,finished);
+      previousCyclesMs=worked===null||previousCyclesMs===null?null:previousCyclesMs+worked;
+      if(visit){advance(null,false);leave(null,'unknown');uncertainHistory=true;}
+      cycleStart=eventTime(event);
+      completed.clear();
+      returned=true;ended=false;finished=null;lastSale=null;
+      enter(event.to||'inspect',cycleStart,cycleStart!==null);
+      continue;
+    }
+    if(event?.kind==='sale'){lastSale=eventTime(event);continue;}
+    if(ended||!['claim','release','complete','legacy'].includes(event?.kind))continue;
     const {kind,from,by}=event,at=eventTime(event);
     const to=event.to||moves[from]?.[event.result];
     const stage=from||visit?.group.stage;
@@ -185,9 +197,11 @@ function deviceRow(unit,receipt,records,calendar,now){
   const sum=field=>total(stages,field);
   const knownCountedMs=sum('knownCountedMs'),knownWaitMs=sum('knownWaitMs');
   const inProcess=workStages.includes(unit.stage);
+  const cycleMs=duration(cycleStart,ended?finished:inProcess?now:null);
+  const activeSaleTime=returned&&unit.stage!=='sold'?null:asOf(unit.sale?.at);
   return {n:unit.n,unit,receipt:unit.receipt,batch:receipt?.batch||'',stage:unit.stage,
-    receivedAt:iso(received),finishedAt:iso(finished),soldAt:iso(sold),
-    elapsedMs:beforeReceipt?null:duration(received,ended?finished:inProcess?now:null),
+    receivedAt:iso(received),finishedAt:iso(finished),soldAt:iso(activeSaleTime??lastSale),
+    elapsedMs:beforeReceipt||previousCyclesMs===null||cycleMs===null?null:previousCyclesMs+cycleMs,
     countedMs:uncertainHistory||stages.some(g=>g.timed&&g.countedMs===null)?null:knownCountedMs,
     waitMs:uncertainHistory||stages.some(g=>g.waitMs===null)?null:knownWaitMs,
     knownCountedMs,knownWaitMs,rework:sum('rework'),stages};

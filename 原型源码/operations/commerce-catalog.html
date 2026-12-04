@@ -1,0 +1,41 @@
+<q-card flat bordered class="commerce-card q-mb-md" data-shopify-catalog>
+  <q-card-section class="commerce-stack">
+    <div class="row items-center justify-between q-gutter-sm">
+      <h2>{{t('店铺商品目录','Store catalog')}}</h2>
+      <q-btn v-if="commerce.catalog.enabled" flat dense no-caps color="primary" icon="refresh"
+        :loading="commerce.catalog.pending" data-shopify-catalog-refresh :label="t('刷新本页','Refresh page')" @click="commerce.catalog.load()"/>
+    </div>
+    <div v-if="!commerce.catalog.enabled" class="text-grey-8">{{t('请为应用授予商品读取权限（read_products）并重新验证店铺连接。','Grant the app read_products access and verify the store connection again.')}}</div>
+    <template v-else>
+      <p class="text-caption text-grey-8">{{t('按商品最近更新时间排序，每页最多 25 个规格。','Sorted by the product’s latest update, with up to 25 variants per page.')}}</p>
+      <div class="row q-col-gutter-sm">
+        <div class="col-12 col-sm-6">
+          <q-input dense outlined clearable v-model="commerce.catalog.query" data-shopify-catalog-search :label="t('搜索本页商品、规格或 SKU','Search this page by product, variant or SKU')"><template #prepend><q-icon name="search"/></template></q-input>
+        </div>
+        <div class="col-12 col-sm-4">
+          <q-select dense outlined emit-value map-options v-model="commerce.catalog.statusFilter" :options="commerce.catalog.statusOptions" data-shopify-catalog-filter :label="t('本页商品状态','Product status on this page')"/>
+        </div>
+      </div>
+      <q-banner v-if="commerce.catalog.error" dense role="alert" class="bg-red-1 text-negative" data-shopify-catalog-error>{{commerce.catalog.error}}</q-banner>
+      <q-table v-if="commerce.catalog.loaded||commerce.catalog.pending" flat bordered class="fos-warehouses-table" row-key="id" data-shopify-catalog-table
+        :rows="commerce.catalog.filtered" :columns="commerce.catalog.columns" :visible-columns="$q.screen.lt.sm?['product','stock']:undefined"
+        :loading="commerce.catalog.pending" :pagination="{rowsPerPage:0}" hide-pagination hide-bottom>
+        <template #body-cell-product="p"><q-td :props="p"><strong>{{p.row.productTitle}}</strong><div>{{p.row.title}}</div>
+          <div v-if="$q.screen.lt.sm" class="text-caption text-grey-8">SKU {{p.row.sku||'—'}}<br>{{p.row.price??'—'}} {{p.row.currency}} · {{commerce.catalog.statusLabel(p.row.status)}}</div>
+        </q-td></template>
+        <template #body-cell-sku="p"><q-td :props="p">{{p.row.sku||'—'}}</q-td></template>
+        <template #body-cell-price="p"><q-td :props="p">{{p.row.price??'—'}} {{p.row.currency}}</q-td></template>
+        <template #body-cell-stock="p"><q-td :props="p">{{p.row.inventoryQuantity??'—'}}</q-td></template>
+        <template #body-cell-status="p"><q-td :props="p"><q-badge :color="commerce.catalog.statusColor(p.row.status)">{{commerce.catalog.statusLabel(p.row.status)}}</q-badge></q-td></template>
+      </q-table>
+      <div v-if="commerce.catalog.loaded&&!commerce.catalog.filtered.length" role="status" class="text-grey-8" data-shopify-catalog-empty>
+        {{commerce.catalog.count?t('本页没有符合筛选条件的规格。','No variants on this page match your filters.'):commerce.catalog.page===1?t('店铺目前没有可读取的商品规格。','This store has no readable product variants.'):t('本页暂无商品规格，可返回上一页。','This page has no product variants. Return to the previous page.')}}
+      </div>
+      <div v-if="commerce.catalog.loaded" class="row items-center justify-end q-gutter-sm">
+        <span class="text-caption" role="status">{{t('页码','Page')}} {{commerce.catalog.page}} · {{commerce.catalog.filtered.length}} / {{commerce.catalog.count}} {{t('个规格','variants')}}</span>
+        <q-btn flat dense no-caps color="primary" :disable="commerce.catalog.pending||commerce.catalog.page<=1" data-shopify-catalog-prev :label="t('上一页','Previous')" @click="commerce.catalog.load('previous')"/>
+        <q-btn flat dense no-caps color="primary" :disable="commerce.catalog.pending||!commerce.catalog.hasNext" data-shopify-catalog-next :label="t('下一页','Next')" @click="commerce.catalog.load('next')"/>
+      </div>
+    </template>
+  </q-card-section>
+</q-card>

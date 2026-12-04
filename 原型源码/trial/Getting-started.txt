@@ -6,4 +6,27 @@ MaxDirect OS 测试版
 
 业务数据保存在当前浏览器。升级本机服务时先关闭原来的服务窗口，用新目录启动服务，再从同一浏览器打开原地址。直接打开离线 HTML 与通过本机服务访问可能使用不同的浏览器存储。
 
+电商展示
+
+以老板身份从首页或侧栏进入「电商平台」。点「商品与库存」，从待关联设备进入演练，用虚构样机关联 SKU 并选择一个渠道下单。再回到「运营总览」，点「待发货订单」，选中该订单并录入测试运单。可在「订单与发货」按订单号、渠道和状态查到记录。直接打开 MaxDirect-OS.html 即可使用本地演练。
+
+向客户演示一笔退货
+
+1. 以老板身份进入「电商平台 → 退货收货」，点「试收一笔模拟退货」。页面顶部显示「模拟退货工作区」。线上线下均可演示，不需要店铺账号或商品。业务工作区与演示工作区各自保存数据。
+2. 清单中有一笔 Shopify 模拟退货。订单 DEMO-1001 已自动关联到 Dell Latitude 5420，设备编号 AU-1001，原厂序列号 MD-DEMO-5420。原单金额 AUD 450.00，退款记录 AUD 420.00。
+3. 扫样机的设备条码，或在输入框输入 AU-1001 后按回车。待收清单减少一台，收货回执显示「收货仓」。点「查看设备履历」能核对这台电脑最初从收货仓入库，随后从待售仓出库，现在回收货仓待检测。也可以在「仓库管理」和「作业中心 → 初检」找到同一设备。
+4. 收货进度随工作区保存。要再走一遍，点「再演示一笔」。完成后点页面顶部「返回业务工作区」。金额与币种只作记录，真实店铺退货同步和财务结算待后续接入。
+
+客户的渠道条款位于「设置 → 退货规则」。可分别编辑 Shopify、Amazon AU 与 eBay AU 的草案并保存，原有工作区的设置会保留。
+
+用自己的 Shopify 开发店验证接口
+
+1. 在 https://dev.shopify.com/dashboard 的 Stores → Create store 选择 Dev。创建店铺后，记下其 myshopify.com 域名。在店内添加一件实物测试商品，填入 SKU（例如 DEMO-001）、设置库存为 1，并指定由店铺自营地点发货。
+2. 在同一组织的 Dev Dashboard → Apps 创建应用。在版本中选择 read_products 和 read_orders，发布该版本并把应用安装到这家开发店。若要演示发货，再勾选 read_locations 和 write_merchant_managed_fulfillment_orders，更新授权，并使用拥有发货权限的店铺账号。
+3. 在解压目录复制 shopify.env.example 为 shopify.env。填入店铺域名和该应用 Settings 中的 Client ID、Client secret。只在自己的电脑填写并保存。对外分发原始 ZIP，保留本机的 shopify.env。
+4. Windows 双击 Start-MaxDirect.cmd。macOS 或 Linux 在解压目录执行 node --env-file=shopify.env server/manifest-server.mjs。打开 http://127.0.0.1:8766/#/commerce/channels 验证 Shopify 连接，点「查看店铺商品」，查找测试商品并与 Shopify 后台核对库存。
+5. 在开发店前台用 Shopify 测试支付方式购买该商品，选择普通配送并保留为未发货。在「订单与发货」选择「Shopify 店铺」，读取订单并搜索刚生成的订单号。选中这笔测试单，填测试运单号，预览数量和发货地点后确认。再打开 Shopify 后台的同一订单，核对运单号和发货状态。此步骤适用于整单由单个自营地点发出的开发店测试单。开发店操作说明见 https://shopify.dev/docs/apps/build/stores/development-stores 。
+
+正式连接 Amazon 和 eBay 还需要分别授权已验证的卖家账号，以及满足 Marketplace Connect 接入条件的 Shopify 店。详见 https://help.shopify.com/en/manual/online-sales-channels/marketplaces/marketplace-connect/requirements 。
+
 结束测试时，以老板身份进入“设置 → 清除测试数据”。按批次清理会删除选中批次、设备、履历、销售及附件。重置整个工作区会清除全部业务记录、员工、仓库和作息，设备编号从头开始。API 设置保留。

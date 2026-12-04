@@ -1,0 +1,86 @@
+<section v-if="page==='settingsReturnPolicy' && boss && returnPolicy.form" style="max-width:800px" data-return-policy>
+  <div class="row items-center q-gutter-sm q-mb-md"><q-icon name="settings" size="32px" color="primary"/><h1 class="text-h5 q-my-none">{{t('设置','Settings')}}</h1></div>
+  <q-card flat bordered data-panel="return-policy">
+    <q-card-section>
+      <div class="row items-center q-gutter-sm">
+        <h2 class="text-h6 q-my-none">{{t('渠道退货规则','Channel return policy')}}</h2>
+        <q-badge outline color="primary">{{t('内部草案','Internal draft')}}</q-badge>
+      </div>
+      <p class="text-body2 text-grey-8 q-mt-xs q-mb-md">{{t('按销售渠道记录客户的退货条款和售后处理说明。草案保存在当前工作区，供团队内部核对。','Record the client’s return terms and handling instructions by sales channel. Drafts are saved in this workspace for internal reference.')}}</p>
+      <div class="row items-center q-col-gutter-md">
+        <div class="col-12 col-sm-5">
+          <q-select dense outlined v-model="returnPolicy.channel" :options="returnPolicy.channels" :label="t('销售渠道','Sales channel')" data-return-policy-channel/>
+        </div>
+        <div class="col-12 col-sm-7 text-caption text-grey-8">
+          {{returnPolicy.saved.revision?t('已存草案版本','Saved draft version')+' '+returnPolicy.saved.revision:t('此渠道的客户条款待确认','Client terms for this channel await confirmation')}}
+          <span v-if="returnPolicy.dirty"> · {{t('有未保存的修改','Unsaved changes')}}</span>
+        </div>
+      </div>
+    </q-card-section>
+    <q-separator/>
+    <q-card-section>
+      <h3 class="text-subtitle1 text-weight-medium q-mt-none q-mb-sm">{{t('买家改变主意','Buyer changed their mind')}}</h3>
+      <div class="row q-col-gutter-md">
+        <div class="col-12 col-sm-4">
+          <q-select dense outlined emit-value map-options v-model="returnPolicy.form.changeOfMind" :options="returnPolicy.mindOptions" :label="t('是否接受退货','Accept returns')" data-return-policy-mind/>
+        </div>
+        <div class="col-12 col-sm-4">
+          <q-input dense outlined type="number" min="1" step="1" :disable="returnPolicy.form.changeOfMind==='decline'" v-model="returnPolicy.form.windowDays"
+            :label="t('签收日起申请期限（天）','Days from delivery')" :placeholder="t('待定','Undecided')" data-return-policy-window/>
+        </div>
+        <div class="col-12 col-sm-4">
+          <q-select dense outlined emit-value map-options :disable="returnPolicy.form.changeOfMind==='decline'" v-model="returnPolicy.form.returnPostage"
+            :options="returnPolicy.postageOptions" :label="t('退货运费归属','Who pays return postage')" data-return-policy-postage/>
+        </div>
+        <div class="col-12">
+          <q-input dense outlined autogrow type="textarea" v-model="returnPolicy.form.conditions" :label="t('其他改变主意退货条件','Other change-of-mind terms')" data-return-policy-conditions/>
+        </div>
+      </div>
+    </q-card-section>
+    <q-separator/>
+    <q-card-section>
+      <h3 class="text-subtitle1 text-weight-medium q-mt-none q-mb-sm">{{t('案件处理提示','Case handling notes')}}</h3>
+      <q-input dense outlined autogrow type="textarea" v-model="returnPolicy.form.caseNotes"
+        :label="t('渠道案件核对说明','Channel case checks')" data-return-policy-case/>
+      <p v-if="!returnPolicy.form.caseNotes.trim()" class="q-mt-xs q-mb-sm text-body2 text-grey-8" data-return-policy-channel-guide>
+        {{t('默认核对步骤','Default case check')}} · {{returnPolicy.channelHint}}
+      </p>
+      <div class="row q-col-gutter-md q-mt-xs">
+        <div class="col-12 col-sm-4">
+          <q-select dense outlined emit-value map-options v-model="returnPolicy.reason" :options="returnPolicy.reasonOptions"
+            :label="t('退货原因','Return reason')" data-return-policy-reason/>
+        </div>
+        <div class="col-12 col-sm-8">
+          <q-input dense outlined autogrow type="textarea" v-model="returnPolicy.form.reasonNotes[returnPolicy.reason]"
+            :label="t('该原因的操作说明','Instructions for this reason')" data-return-policy-instruction/>
+          <p v-if="!returnPolicy.form.reasonNotes[returnPolicy.reason].trim()" class="q-mt-xs q-mb-none text-body2 text-grey-8" data-return-policy-reason-guide>
+            {{t('默认处理步骤','Default handling step')}} · {{returnPolicy.reasonHint}}
+          </p>
+        </div>
+      </div>
+      <q-banner v-if="returnPolicy.conflicted" dense class="bg-orange-1 q-mt-md" role="alert">
+        {{t('其他窗口已保存新版本。请保留要合并的内容，再点“读取已存版本”核对。','Another window saved a newer version. Keep any edits you want to merge, then reload the saved draft.')}}
+      </q-banner>
+    </q-card-section>
+    <q-card-actions align="right" class="q-px-md q-pb-md">
+      <q-btn flat no-caps :disable="busy||!returnPolicy.dirty" :label="returnPolicy.conflicted?t('读取已存版本','Reload saved draft'):t('放弃本次修改','Discard edits')"
+        data-return-policy-reset @click="returnPolicy.reset()"/>
+      <q-btn unelevated no-caps color="primary" :disable="busy||!returnPolicy.dirty||returnPolicy.conflicted"
+        :label="t('保存内部草案','Save internal draft')" data-return-policy-save @click="returnPolicy.save()"/>
+    </q-card-actions>
+  </q-card>
+  <q-card flat bordered class="q-mt-md">
+    <q-card-section>
+      <h2 class="text-h6 q-mt-none q-mb-sm">{{t('澳洲消费者保障','Australian consumer guarantees')}}</h2>
+      <ul class="q-pl-md q-my-sm text-body2">
+        <li>{{t('核对二手电脑是否与商品描述一致，以及质量是否符合其价格、机龄、售前披露情况等所能形成的合理预期。改变主意的退货期限仅适用于自主条款。','Check the machine against its description and the quality reasonably expected given its price, age and disclosed condition. The change-of-mind window applies only to voluntary returns.')}}</li>
+        <li>{{t('遇到重大问题，包括与描述严重不符，消费者可选择退款或更换。轻微问题可先免费修理。若无法在合理时间内修复，应核对消费者可选的其他救济。','For a major problem, including a significant difference from the description, the buyer can choose a refund or replacement. A minor problem can first be repaired free of charge. Further remedies apply if it cannot be fixed within a reasonable time.')}}</li>
+        <li>{{t('便于邮寄的商品可由买家寄回。商家确认问题后须报销买家已付的合理退货费用。故障商品若笨重或难以搬运，商家须承担运送费用或安排取件。','Buyers may send back goods that are easy to post. When a problem is confirmed, the seller must reimburse reasonable return costs the buyer paid. The seller pays for shipping or collects faulty goods that are bulky or difficult to move.')}}</li>
+      </ul>
+      <div class="row q-gutter-md text-caption">
+        <a href="https://www.accc.gov.au/consumers/buying-products-and-services/consumer-rights-and-guarantees" target="_blank" rel="noopener noreferrer">{{t('ACCC 消费者权利与保障','ACCC consumer guarantees')}}</a>
+        <a href="https://www.accc.gov.au/business/problem-with-a-product-or-service-you-sold/repair-replace-refund-cancel" target="_blank" rel="noopener noreferrer">{{t('ACCC 维修、退款与退运费用','ACCC remedies and return costs')}}</a>
+      </div>
+    </q-card-section>
+  </q-card>
+</section>

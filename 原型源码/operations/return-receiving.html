@@ -1,0 +1,46 @@
+<section class="return-receiving">
+  <q-card flat bordered class="commerce-card">
+    <q-card-section class="commerce-heading">
+      <h2>{{t('待收货清单','Awaiting receipt')}}</h2>
+      <span class="text-caption text-grey-8" data-return-count>{{pendingReturns.length}} {{t('台','devices')}}</span>
+    </q-card-section>
+    <q-separator/>
+    <q-list v-if="pendingReturns.length" separator data-return-queue>
+      <q-item v-for="row in pendingReturns" :key="row.id" class="return-line">
+        <q-item-section>
+          <q-item-label><strong>{{row.asset}}</strong> · {{row.model}}</q-item-label>
+          <q-item-label caption>{{row.channel}} · {{t('订单','Order')}} {{row.orderRef}} · {{t('退货单','Return')}} {{row.returnRef}}</q-item-label>
+          <q-item-label caption>{{t('原厂序列号','Manufacturer serial')}} · {{row.serial||'—'}}</q-item-label>
+          <q-item-label caption>{{t('首次入库仓','Original receiving warehouse')}} · <strong>{{whName(row.warehouseId)}}</strong></q-item-label>
+          <q-item-label caption>{{t('原单','Original sale')}} {{returnAmount(row.saleAmount)}} · {{t('退款记录','Recorded refund')}} {{returnAmount(row.refundAmount)}}</q-item-label>
+        </q-item-section>
+        <q-item-section v-if="returnDemo" side class="return-barcode" :aria-label="t('样机设备条码','Sample device barcode')">
+          <svg :ref="el=>barcode(el,row.unitN)" role="img" :aria-label="row.asset"></svg><small>{{row.asset}}</small>
+        </q-item-section>
+      </q-item>
+    </q-list>
+    <q-card-section v-else-if="connected" class="row items-center justify-between q-gutter-sm">
+      <span data-return-empty>{{t('暂无待收退货。','No returns awaiting receipt.')}}</span>
+      <q-btn v-if="!returnDemo" flat no-caps color="primary" icon="play_arrow" :href="demoReturnsHref" data-return-open-demo :label="t('试收一笔模拟退货','Try a sample return')"/>
+    </q-card-section>
+  </q-card>
+  <q-card flat bordered class="commerce-card">
+    <q-card-section class="commerce-stack">
+      <h2>{{t('扫码收货','Scan to receive')}}</h2>
+      <q-form class="return-scan-form" @submit.prevent="submitReturnScan">
+        <q-input outlined dense ref="scanInput" v-model="returnScan" autofocus autocomplete="off" data-return-scan
+          :label="t('设备编号或原厂序列号','Asset ID or manufacturer serial')" :hint="t('扫描设备标签，或输入编号后按回车。','Scan the device label, or enter its ID and press Enter.')">
+          <template #prepend><q-icon name="qr_code_scanner"/></template>
+        </q-input>
+        <q-btn unelevated no-caps color="primary" type="submit" icon="move_to_inbox" data-return-receive :loading="busy&&connected" :disable="!connected||busy||!returnScan.trim()" :label="t('确认收货','Confirm receipt')"/>
+      </q-form>
+      <div v-if="lastReturn" class="return-confirmation" role="status" data-return-received>
+        <div><q-icon name="check_circle" color="positive" size="18px"/> <strong>{{t('最近收货','Last receipt')}} · {{lastReturn.asset}}</strong></div>
+        <div>{{time(lastReturn.receivedAt)}} · {{whName(lastReturn.warehouseId)}} · {{t('已登记待检测','Received for inspection')}}</div>
+        <div class="text-caption">{{t('订单','Order')}} {{lastReturn.orderRef}} · {{t('原单','Original sale')}} {{returnAmount(lastReturn.saleAmount)}} · {{t('退款记录','Recorded refund')}} {{returnAmount(lastReturn.refundAmount)}}</div>
+        <q-btn flat dense no-caps color="primary" :label="t('查看设备履历','View device history')" data-return-trace @click="trace(lastReturn.unitN)"/>
+        <q-btn v-if="returnDemo&&!pendingReturns.length" flat dense no-caps color="primary" :disable="busy" data-return-replay :label="t('再演示一笔','Try another sample return')" @click="nextSampleReturn"/>
+      </div>
+    </q-card-section>
+  </q-card>
+</section>

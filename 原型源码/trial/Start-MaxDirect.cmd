@@ -7,6 +7,11 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-echo Open http://127.0.0.1:8766/ in your browser while this window is running.
-node "server/manifest-server.mjs"
+if not defined MANIFEST_PORT set "MANIFEST_PORT=8766"
+echo Open http://127.0.0.1:%MANIFEST_PORT%/ in your browser while this window is running.
+if exist "shopify.env" (
+  node --env-file="shopify.env" "server/manifest-server.mjs"
+) else (
+  node "server/manifest-server.mjs"
+)
 pause

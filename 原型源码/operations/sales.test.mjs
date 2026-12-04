@@ -21,6 +21,26 @@ test('sales source ranges include both boundary dates across months, while retai
   assert.equal(revenueReport(units,'','all',{start:'2026-11-30',end:'2026-11-30'}).rows.length,1);
 });
 
+test('a returned device retains each dispatch under a stable row key and its original period, channel and cost',()=>{
+  const unit={n:12,sale:{day:'2026-11-28',at:'2026-11-28T10:00:00Z',priceCents:49000,costCents:18000,channel:'online',orderRef:'A-12'}};
+  const originalKey=revenueReport([unit]).rows[0].saleRowKey;
+  unit.saleHistory=[unit.sale];
+  delete unit.sale;
+  const returned=revenueReport([unit],'2026-11','online');
+  assert.equal(returned.rows[0].saleRowKey,originalKey);
+  assert.equal(returned.proceeds,49000);
+
+  unit.sale={day:'2026-12-02',at:'2026-12-02T09:00:00Z',priceCents:52000,costCents:18000,channel:'offline'};
+  const before=structuredClone(unit);
+  const full=revenueReport([unit]);
+  assert.deepEqual(full.rows.map(row=>[row.n,row.saleSequence,row.sale.orderRef]),[[12,2,undefined],[12,1,'A-12']]);
+  assert.equal(full.rows[1].saleRowKey,originalKey);
+  assert.notEqual(full.rows[0].saleRowKey,originalKey);
+  assert.deepEqual([full.proceeds,full.cost,full.spread],[101000,36000,65000]);
+  assert.deepEqual(revenueReport([unit],'','offline',{start:'2026-12-02',end:'2026-12-02'}).rows.map(row=>row.saleSequence),[2]);
+  assert.deepEqual(unit,before);
+});
+
 test('batch quantity and total suffice, allocated costs reconcile to the cent', () => {
   const s=makeState(),draft=receipt(s,at);
   for(const [quantity,total] of [[0,100],[1.5,100],[1,''],[2,-1],[2,'0.111']]){

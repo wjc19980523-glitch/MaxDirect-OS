@@ -1,6 +1,6 @@
 import {code,requireBoss} from './model.mjs';
 import {cents} from './pricing.mjs';
-import {confirmSale,driveVerified} from './sales.mjs';
+import {confirmSale,driveVerified,salesForUnit} from './sales.mjs';
 
 const text=value=>String(value??'').trim();
 const norm=value=>text(value).normalize('NFKC').toLowerCase().replace(/\s+/g,' ');
@@ -171,19 +171,20 @@ function sameLine(a,b){
 function postedOrders(units){
   const orders=new Map();
   for(const unit of units){
-    const {sale}=unit;
-    const key=orderKey(sale?.orderRef);
-    if(!key)continue;
-    if(!orders.has(key))orders.set(key,[]);
-    let product=sale.product;
-    if(!product&&!sale.lineId&&sale.lineKey){
-      // Recover identifiable product keys from exports posted before product fields were stored.
-      const brand=norm(unit.brand),model=norm(unit.model);
-      if(sale.lineKey===norm(code(unit.n)))product={asset:sale.lineKey};
-      else if(sale.lineKey===norm(unit.serial))product={serial:sale.lineKey};
-      else if(sale.lineKey===model||sale.lineKey===[brand,model].filter(Boolean).join(' '))product={brand,model};
+    for(const sale of salesForUnit(unit)){
+      const key=orderKey(sale.orderRef);
+      if(!key)continue;
+      if(!orders.has(key))orders.set(key,[]);
+      let product=sale.product;
+      if(!product&&!sale.lineId&&sale.lineKey){
+        // Recover identifiable product keys from exports posted before product fields were stored.
+        const brand=norm(unit.brand),model=norm(unit.model);
+        if(sale.lineKey===norm(code(unit.n)))product={asset:sale.lineKey};
+        else if(sale.lineKey===norm(unit.serial))product={serial:sale.lineKey};
+        else if(sale.lineKey===model||sale.lineKey===[brand,model].filter(Boolean).join(' '))product={brand,model};
+      }
+      orders.get(key).push({...sale,product,stockBrand:norm(unit.brand)});
     }
-    orders.get(key).push({...sale,product,stockBrand:norm(unit.brand)});
   }
   return orders;
 }

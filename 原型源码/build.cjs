@@ -16,8 +16,13 @@ const markup=read(path.join(source,'workbench.html'))
   .replace('{{ TASK_REMINDERS }}',()=>read(path.join(source,'task-reminders.html')))
   .replaceAll('{{ REMINDER_LIST }}',()=>read(path.join(source,'reminder-list.html')))
   .replace('{{ API_SETTINGS }}',()=>read(path.join(source,'api-settings.html')))
+  .replace('{{ SETTINGS_RETURN_POLICY }}',()=>read(path.join(source,'return-policy.html')))
   .replace('{{ TEST_DATA }}',()=>read(path.join(source,'test-data.html')))
   .replace('{{ ASSISTANT }}',()=>read(path.join(source,'assistant.html')))
+  .replace('{{ COMMERCE }}',()=>read(path.join(source,'commerce.html')))
+  .replace('{{ COMMERCE_OPERATIONS }}',()=>read(path.join(source,'commerce-operations.html')))
+  .replace('{{ COMMERCE_CATALOG }}',()=>read(path.join(source,'commerce-catalog.html')))
+  .replace('{{ RETURN_RECEIVING }}',()=>read(path.join(source,'return-receiving.html')))
   .replace('{{ ORDER_IMPORT }}',()=>read(path.join(source,'order-import.html')))
   .replaceAll('{{ STAFF_PERIOD }}',()=>read(path.join(source,'staff-period.html')));
 const {code}=require('@vue/compiler-dom').compile(markup,{mode:'module',prefixIdentifiers:true,hoistStatic:true});
@@ -37,7 +42,7 @@ const sass=require('sass');
 const pageStyles=sass.compile(path.join(source,'home.scss'),{style:'compressed'}).css;
 const theme=sass.compile(path.join(source,'theme.scss'),{style:'compressed'}).css;
 const framework=read(path.join(lib,'quasar/dist/quasar.prod.css'));
-const css=framework+'\n'+fontStyles+'\n'+theme+'\n'+pageStyles+'\n.fos-tooltip{font-size:12px}\n'+read(path.join(source,'workbench.css'))+'\n'+read(path.join(source,'process-map.css'));
+const css=framework+'\n'+fontStyles+'\n'+theme+'\n'+pageStyles+'\n.fos-tooltip{font-size:12px}\n'+read(path.join(source,'workbench.css'))+'\n'+read(path.join(source,'process-map.css'))+'\n'+read(path.join(source,'commerce.css'));
 const licenses=[path.join(lib,'vue/LICENSE'),path.join(lib,'vue-router/LICENSE'),path.join(lib,'quasar/LICENSE'),path.join(lib,'@quasar/extras/material-icons/LICENSE'),path.join(base,'barcode-license.txt'),...['read-excel-file','fflate','saxen','worker-f'].map(name=>path.join(base,'node_modules',name,'LICENSE'))].map(read).join('\n').replaceAll('*/','* /');
 const script='<script>/*'+licenses+'*/\n'+read(path.join(base,'barcode.js'))+'\n;'+result.replace(/<\/script/gi,'<\\/script')+'\n</script>';
 const piece=standalone=>'<div id="au-refurb-os"'+(standalone?' data-file':'')+' data-clean><style>'+css+'</style><div data-app></div></div>'+script;

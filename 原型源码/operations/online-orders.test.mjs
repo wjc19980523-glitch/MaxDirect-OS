@@ -23,6 +23,32 @@ test('different orders for the same model allocate interchangeable devices after
   assert.deepEqual(s,snapshot);
   assert.deepEqual(read(s,lines).map(r=>r.reason),['posted','posted','excluded']);
 });
+test('a return preserves imported order lines for preview and posting while allowing a new order for the same asset',()=>{
+  const s=state(),oldLine=['#100','AU-1001','','1','250','已付款'];
+  const original=orderPlan(s,read(s,[oldLine]),false).entries;
+  postOrders(s,'manager',original,'first.csv',at);
+  const unit=s.units[0];
+  unit.saleHistory=[unit.sale];
+  delete unit.sale;
+  Object.assign(unit,{stage:'ready',wh:'stock',revision:unit.revision+1});
+
+  const assertAlreadyPosted=()=>{
+    const [repeat]=read(s,[oldLine]);
+    assert.equal(repeat.reason,'posted');
+    assert.deepEqual(repeat.selected,[]);
+    assert.throws(()=>postOrders(s,'manager',[{...original[0],revision:unit.revision}],'repeat.csv',at),/已登记/);
+  };
+  assertAlreadyPosted();
+  const next=orderPlan(s,read(s,[['#200','AU-1001','','1','290','已付款']]),false);
+  assert.equal(next.errors.size,0);
+  postOrders(s,'manager',next.entries,'new.csv',at);
+  assert.equal(unit.sale.orderRef,'#200');
+  assert.equal(unit.saleHistory[0].orderRef,'#100');
+  assertAlreadyPosted();
+  const report=revenueReport(s.units);
+  assert.deepEqual(report.rows.map(row=>row.sale.orderRef),['#200','#100']);
+  assert.equal(report.proceeds,54000);
+});
 test('mixed configurations require selection; serials outside ready stock cannot match a different device',()=>{
   const s=state();s.units[1].spec.ram='32GB';s.units[2].stage='repair';
   const rows=prepareOrders(s,parseOrders([['Order number','SKU','Model','Quantity','Unit Price (AUD)','Financial Status'],
